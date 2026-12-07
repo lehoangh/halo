@@ -23,6 +23,7 @@ Online and environmental GRPO take a full-weight sync of these releases on both 
 |---|---|---|
 | `examples/sft/ministral3/ministral3-8b-ultrachat-full.yaml` | SFT (full) | `mistralai/Ministral-3-8B-Instruct-2512-BF16` |
 | `examples/sft/ministral3/ministral3-14b-ultrachat-lora.yaml` | SFT (LoRA) | `mistralai/Ministral-3-14B-Instruct-2512-BF16` |
+| `examples/sft/ministral3/ministral3-8b-design-remix-lora.yaml` | SFT (LoRA, [design remix](../training-methods/async-grpo/environments/tasks/design-remix.md) tool calls) | `mistralai/Ministral-3-8B-Instruct-2512-BF16` |
 | `examples/preference/ministral3/smpo-ministral3-8b-tulu3-prefmix.yaml` | SMPO | `mistralai/Ministral-3-8B-Instruct-2512-BF16` |
 | `examples/preference/ministral3/dpo-ministral3-8b-tulu3-prefmix.yaml` | DPO | `mistralai/Ministral-3-8B-Instruct-2512-BF16` |
 | `examples/grpo/offline/ministral3/offline-grpo-ministral3-8b-gsm8k.yaml` | Offline GRPO | `mistralai/Ministral-3-8B-Instruct-2512-BF16` |
