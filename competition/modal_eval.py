@@ -2,7 +2,8 @@
 Modal GPU serves both, and eval_env.py runs on CPU in Halo's image against it through a tunnel guarded by a run key.
 
     MODAL_IMAGE_BUILDER_VERSION=2025.06 modal run competition/modal_eval.py \
-        --adapter checkpoints/sft-ministral3-8b-design-remix-lora --seeds 0,1,2 [--split test] [--num-examples 20]
+        --adapter checkpoints/sft-ministral3-8b-design-remix-lora --seeds 0,1,2 [--split test] [--num-examples 20] \
+        [--num-samples 4] [--max-workers 32] [--temperature 1.0] [--skip-base]
 
 Relative paths resolve on the halo-runs volume; results land in evals/<name>/ there, one report per model and seed.
 """
@@ -56,7 +57,9 @@ def _on_volume(path: str) -> str:
 
 
 @app.function(image=halo_image, cpu=4, memory=16384, timeout=4 * 3600, volumes={VOLUME_ROOT: volume})
-def score(base_url: str, api_key: str, model: str, split: str, seed: int, num_examples: int, out_dir: str) -> str:
+def score(
+    base_url: str, api_key: str, model: str, split: str, seed: int, num_examples: int, out_dir: str, options: dict
+) -> str:
     os.chdir("/workspace")
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -68,7 +71,9 @@ def score(base_url: str, api_key: str, model: str, split: str, seed: int, num_ex
         "--context_fields", "design", "expected", "budget",
         "--group_by", "op",
         "--base_url", base_url, "--api_key", api_key, "--model", model,
-        "--num_examples", str(num_examples), "--num_samples", "4", "--seed", str(seed),
+        "--num_examples", str(num_examples), "--num_samples", str(options["num_samples"]), "--seed", str(seed),
+        "--max_workers", str(options["max_workers"]),
+        *(["--temperature", str(options["temperature"])] if options["temperature"] else []),
         "--max_tokens", "2048",  # per turn; the default 32768 exceeds the 16384-token window
         "--output_path", str(out / f"{stem}.json"), "--save_trajectories", str(out / f"{stem}.jsonl"),
     ]  # fmt: skip
@@ -86,10 +91,12 @@ def score(base_url: str, api_key: str, model: str, split: str, seed: int, num_ex
     volumes={VOLUME_ROOT: volume},
     secrets=[modal.Secret.from_name("huggingface-secret")],
 )
-def serve_and_score(adapter: str, seeds: list[int], split: str, num_examples: int, name: str) -> list[str]:
+def serve_and_score(
+    adapter: str, seeds: list[int], split: str, num_examples: int, name: str, skip_base: bool, options: dict
+) -> list[str]:
     api_key = secrets.token_urlsafe(24)
     command = ["vllm", "serve", BASE, "--port", "8000", "--api-key", api_key, *shlex.split(SERVER_FLAGS)]
-    models = [BASE]
+    models = [] if skip_base else [BASE]
     if adapter:
         command += [
             "--enable-lora",
@@ -115,7 +122,11 @@ def serve_and_score(adapter: str, seeds: list[int], split: str, num_examples: in
             time.sleep(5)
         with modal.forward(8000) as tunnel:
             out_dir = f"{VOLUME_ROOT}/evals/{name}"
-            jobs = [(f"{tunnel.url}/v1", api_key, m, split, s, num_examples, out_dir) for m in models for s in seeds]
+            jobs = [
+                (f"{tunnel.url}/v1", api_key, m, split, s, num_examples, out_dir, options)
+                for m in models
+                for s in seeds
+            ]
             return list(score.starmap(jobs))
     finally:
         server.terminate()
@@ -123,8 +134,22 @@ def serve_and_score(adapter: str, seeds: list[int], split: str, num_examples: in
 
 
 @app.local_entrypoint()
-def main(adapter: str = "", seeds: str = "0,1,2", split: str = "test", num_examples: int = 0, name: str = ""):
+def main(
+    adapter: str = "",
+    seeds: str = "0,1,2",
+    split: str = "test",
+    num_examples: int = 0,
+    name: str = "",
+    num_samples: int = 4,
+    max_workers: int = 32,
+    temperature: float = 0.0,
+    skip_base: bool = False,
+):
     run_name = name or f"{Path(adapter).name or 'base'}-{split}"
-    # num_examples 0 scores every row of the split.
-    for report in serve_and_score.remote(adapter, [int(s) for s in seeds.split(",")], split, num_examples, run_name):
+    # num_examples 0 scores every row of the split; temperature 0 keeps the eval runner's default (0.7).
+    if skip_base and not adapter:
+        raise SystemExit("--skip-base needs --adapter: nothing would be scored")
+    options = {"num_samples": num_samples, "max_workers": max_workers, "temperature": temperature}
+    seed_list = [int(s) for s in seeds.split(",")]
+    for report in serve_and_score.remote(adapter, seed_list, split, num_examples, run_name, skip_base, options):
         print(report, flush=True)  # noqa: T201

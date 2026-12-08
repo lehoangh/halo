@@ -18,6 +18,10 @@ steps in the target's chain, and whether the chain breaks. Element IDs are rando
 | dev        | dev              | 1-3   | 3               |
 | test       | test             | 1-3   | 4               |
 | test_long  | test             | 4     | 2               |
+| train_long | train            | 4     | 0 (off)         |
+
+train_long holds 4-step rows on the train designs for RL past a fine-tune that saw only 1-3 steps; ask for it with
+`--per-design train=6,dev=3,test=4,test_long=2,train_long=2`. It is drawn last, so the other splits stay the same rows.
 
 15% of rows break: one step of the chain has no element, so the right reply is no edit. The call budget is the
 fewest calls that solve the row as if it did not break, plus one, so the budget does not reveal a break.
@@ -88,11 +92,14 @@ def main():
         "dev": ("dev", (1, 2, 3)),
         "test": ("test", (1, 2, 3)),
         "test_long": ("test", (4,)),
+        "train_long": ("train", (4,)),
     }
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     stats = {"seed": args.seed, "designs": {k: len(v) for k, v in designs.items()}}
     for name, (source_split, hops) in plan.items():
+        if not per.get(name):
+            continue
         rows = build_split(rng, designs[source_split], per[name], hops, name)
         with open(out / f"{name}.jsonl", "w") as f:
             for row in rows:
