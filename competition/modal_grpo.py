@@ -84,7 +84,7 @@ with image.imports():
 
 
 def _on_volume(path: str) -> str:
-    return path if path.startswith("/") else f"{VOLUME_ROOT}/{path}"
+    return f"{VOLUME_ROOT}/{path}" if path.startswith(("checkpoints/", "data/")) else path
 
 
 def _vllm_env(gpu: str) -> dict:
@@ -186,7 +186,7 @@ def train(config: str, overrides: list[str]) -> int:
         recipe["output_dir"] = flag.removeprefix("--output_dir=")
         overrides.remove(flag)
     recipe["model_name_or_path"] = _on_volume(recipe["model_name_or_path"])
-    recipe["dataset"] = [_on_volume(d) if d.startswith("data/") else d for d in recipe["dataset"]]
+    recipe["dataset"] = [_on_volume(d) for d in recipe["dataset"]]
     recipe["output_dir"] = _on_volume(recipe["output_dir"])
     run_config = Path(VOLUME_ROOT) / "run_configs" / f"{Path(recipe['output_dir']).name}.yaml"
     run_config.parent.mkdir(parents=True, exist_ok=True)
