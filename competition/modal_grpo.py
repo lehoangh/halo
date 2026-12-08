@@ -13,11 +13,14 @@ patches of Halo's vLLM 0.32.0 image in a separate environment, since the two sta
     MODAL_IMAGE_BUILDER_VERSION=2025.06 modal run competition/modal_grpo.py --action sample \
         --model checkpoints/sft-ministral3-8b-design-remix-merged [--adapter LORA_DIR] --splits test,test_long \
         --seeds 0,1,2 --num-samples 4 --temperature 0.7 --name NAME [--task exam_qa | chat]
+    MODAL_IMAGE_BUILDER_VERSION=2025.06 modal run competition/modal_grpo.py --action rerun \
+        --command "bash competition/eval_design_remix.sh mistralai/Ministral-3-8B-Instruct-2512-BF16 0"
 
 The sample action runs Halo's eval runner on one GPU beside the server it scores, the model as "policy" and an
 adapter on it as "lora", one run per split and seed; trajectories land in evals/NAME/ on the volume. --task exam_qa
 scores multiple-choice splits of data/general (MMLU-Pro), and --task chat sends each prompt of a data/general split
-once a seed with no system prompt and no tools, keeping the replies.
+once a seed with no system prompt and no tools, keeping the replies. The rerun action runs one shell command from the
+checkout's root as a judge's rerun would: no Hugging Face token, and `vllm` on PATH as the vLLM image's server.
 Paths under checkpoints/ and data/ resolve on the halo-runs volume, as in modal_sft.py.
 """
 
@@ -312,6 +315,20 @@ def sample(model: str, adapter: str, task: str, splits: list[str], seeds: list[i
         volume.commit()
 
 
+@app.function(gpu="H100", cpu=16, memory=65536, timeout=3 * 3600, volumes={VOLUME_ROOT: volume})
+def rerun(command: str) -> int:
+    """Runs COMMAND with bash from /workspace and returns its exit code."""
+    exports = " ".join(f"{k}={shlex.quote(v)}" for k, v in _vllm_env("0").items() if os.environ.get(k) != v)
+    shim = Path("/usr/local/bin/vllm")
+    shim.write_text(f'#!/bin/sh\ncd /tmp\nexport {exports}\nexec {shlex.join(VLLM_CLI)} "$@"\n')
+    shim.chmod(0o755)
+    os.chdir("/workspace")
+    try:
+        return subprocess.run(["bash", "-c", command]).returncode
+    finally:
+        volume.commit()
+
+
 @app.local_entrypoint()
 def main(
     action: str,
@@ -327,6 +344,7 @@ def main(
     max_workers: int = 128,
     name: str = "",
     task: str = "design_remix",
+    command: str = "",
 ):
     if action == "check":
         raise SystemExit(check.remote(config))
@@ -341,4 +359,6 @@ def main(
         split_list, seed_list = splits.split(","), [int(s) for s in seeds.split(",")]
         run_name = name or f"{Path(adapter or model).name}-{'-'.join(split_list)}"
         raise SystemExit(sample.remote(model, adapter, task, split_list, seed_list, options, run_name))
-    raise SystemExit(f"unknown --action {action}: check, merge, train or sample")
+    if action == "rerun":
+        raise SystemExit(rerun.remote(command))
+    raise SystemExit(f"unknown --action {action}: check, merge, train, sample or rerun")
