@@ -40,7 +40,17 @@ Task success on the test split (329 rows on held-out designs, 1- to 3-step chain
 bash competition/eval_design_remix.sh picuti-nckh/Ministral-3-8B-design-remix 0
 ```
 
-One H100, about 7 minutes for one model and one seed with the weights cached; the 17.9 GB download comes on top. The same script scores the base model (`bash competition/eval_design_remix.sh mistralai/Ministral-3-8B-Instruct-2512-BF16 <seed>`). It needs vLLM: it runs `vllm` from PATH, or scores a server started from Halo's vLLM image with the flags in its header when `BASE_URL` is set. Training: `finetune.command` in the manifest downloads `sft_train_v2.jsonl`, runs the recipe `examples/sft/ministral3/ministral3-8b-design-remix-lora-v2.yaml` and merges the adapter. The dataset card of `picuti-nckh/halo-design-remix` gives the commands that rebuild every training and eval file from its `sources/`.
+One H100, about 7 minutes for one model and one seed with the weights cached; the 17.9 GB download comes on top. The same script scores the base model (`bash competition/eval_design_remix.sh mistralai/Ministral-3-8B-Instruct-2512-BF16 <seed>`). It needs vLLM, which Halo's training image does not hold, and Halo's eval runner does not run in the vLLM image. With `vllm` on PATH the script starts the server itself. Otherwise start the server from Halo's vLLM image on the same node and point the script at it (`127.0.0.1` when both containers use the host network); the script prints these lines when it finds no vllm:
+
+```bash
+docker run -d --gpus all --ipc host --network host public.ecr.aws/whitecircle/halo:vllm-0.32.0-1.3.0 <model> \
+  --port 8000 --served-model-name policy --config-format hf --load-format hf --tokenizer-mode hf \
+  --max-model-len 16384 --gpu-memory-utilization 0.9 --enable-prefix-caching --enable-auto-tool-choice \
+  --tool-call-parser mistral --api-server-count 8
+BASE_URL=http://127.0.0.1:8000/v1 bash competition/eval_design_remix.sh <model> <seed>
+```
+
+Without `--tool-call-parser mistral` no tool call is read and both models score near 0. The script waits for the server to load and refuses one that serves another name or another window. Training: `finetune.command` in the manifest downloads `sft_train_v2.jsonl`, runs the recipe `examples/sft/ministral3/ministral3-8b-design-remix-lora-v2.yaml` and merges the adapter. The dataset card of `picuti-nckh/halo-design-remix` gives the commands that rebuild every training and eval file from its `sources/`.
 
 ## What it builds on
 
