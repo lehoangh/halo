@@ -12,18 +12,22 @@ patches of Halo's vLLM 0.32.0 image in a separate environment, since the two sta
         --config examples/grpo/environmental/ministral3/ministral3-8b-design-remix-lora.yaml [--overrides "--max_steps=10"]
     MODAL_IMAGE_BUILDER_VERSION=2025.06 modal run competition/modal_grpo.py --action sample \
         --model checkpoints/sft-ministral3-8b-design-remix-merged [--adapter LORA_DIR] --splits test,test_long \
-        --seeds 0,1,2 --num-samples 4 --temperature 0.7 --name NAME
+        --seeds 0,1,2 --num-samples 4 --temperature 0.7 --name NAME [--task exam_qa | chat]
 
 The sample action runs Halo's eval runner on one GPU beside the server it scores, the model as "policy" and an
-adapter on it as "lora", one run per split and seed; trajectories land in evals/NAME/ on the volume.
+adapter on it as "lora", one run per split and seed; trajectories land in evals/NAME/ on the volume. --task exam_qa
+scores multiple-choice splits of data/general (MMLU-Pro), and --task chat sends each prompt of a data/general split
+once a seed with no system prompt and no tools, keeping the replies.
 Paths under checkpoints/ and data/ resolve on the halo-runs volume, as in modal_sft.py.
 """
 
+import json
 import os
 import shlex
 import subprocess
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import modal
@@ -46,6 +50,14 @@ SAMPLE_FLAGS = (
     "--config-format hf --load-format hf --tokenizer-mode hf --max-model-len 16384 --gpu-memory-utilization 0.9 "
     "--enable-prefix-caching --enable-auto-tool-choice --tool-call-parser mistral --api-server-count 8"
 )
+# Per task the eval runner scores: the dataset folder on the volume and the task's own flags.
+EVAL_TASKS = {
+    "design_remix": (
+        "data/design_remix/v1.1",
+        ["--context_fields", "design", "expected", "budget", "--group_by", "op"],
+    ),
+    "exam_qa": ("data/general", ["--context_fields", "choices", "--group_by", "category"]),
+}
 SERVED_NAME = "policy"
 LORA_NAME = "lora"
 NCCL_ENV = {"NCCL_IB_DISABLE": "1", "NCCL_NET": "Socket", "NCCL_P2P_LEVEL": "NVL", "NCCL_DEBUG": "WARN"}
@@ -223,14 +235,12 @@ def train(config: str, overrides: list[str]) -> int:
         volume.commit()
 
 
-def _score(served: str, split: str, seed: int, options: dict, out: Path) -> int:
+def _score(served: str, task: str, split: str, seed: int, options: dict, out: Path) -> int:
     stem = f"{served}__{split}__seed{seed}"
+    folder, task_flags = EVAL_TASKS[task]
     command = [
         "python", "scripts/environments/inference/eval_env.py",
-        "--env_type", "design_remix",
-        "--dataset", f"{VOLUME_ROOT}/data/design_remix/v1.1/{split}.jsonl",
-        "--context_fields", "design", "expected", "budget",
-        "--group_by", "op",
+        "--env_type", task, "--dataset", f"{VOLUME_ROOT}/{folder}/{split}.jsonl", *task_flags,
         "--base_url", f"http://localhost:{VLLM_PORT}/v1", "--api_key", "local", "--model", served,
         "--num_examples", "0", "--num_samples", str(options["num_samples"]), "--seed", str(seed),
         "--temperature", str(options["temperature"]), "--max_workers", str(options["max_workers"]),
@@ -242,15 +252,40 @@ def _score(served: str, split: str, seed: int, options: dict, out: Path) -> int:
         code = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT).returncode
     report = (out / f"{stem}.log").read_text()
     print(f"{stem} exit {code}")  # noqa: T201
-    print(report[report.rfind("design_remix on") :] if "design_remix on" in report else report[-3000:], flush=True)  # noqa: T201
+    header = f"{task} on"
+    print(report[report.rfind(header) :] if header in report else report[-3000:], flush=True)  # noqa: T201
     return code
+
+
+def _chat(served: str, split: str, seed: int, options: dict, out: Path) -> int:
+    """One reply per prompt, kept with its finish reason and any tool call; a failed request raises."""
+    stem = f"{served}__{split}__seed{seed}"
+    rows = [json.loads(line) for line in Path(f"{VOLUME_ROOT}/data/general/{split}.jsonl").read_text().splitlines()]
+
+    def reply(row: dict) -> dict:
+        body = {"model": served, "messages": [{"role": "user", "content": row["prompt"]}], "seed": seed,
+                "temperature": options["temperature"], "max_tokens": 1024}  # fmt: skip
+        request = urllib.request.Request(f"http://localhost:{VLLM_PORT}/v1/chat/completions",
+                                         data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})  # fmt: skip
+        with urllib.request.urlopen(request, timeout=600) as response:
+            choice = json.load(response)["choices"][0]
+        message = choice["message"]
+        return {**row, "content": message.get("content"), "tool_calls": message.get("tool_calls"),
+                "finish_reason": choice["finish_reason"]}  # fmt: skip
+
+    with ThreadPoolExecutor(options["max_workers"]) as pool:
+        replies = list(pool.map(reply, rows))
+    with open(out / f"{stem}.jsonl", "w") as f:
+        f.writelines(json.dumps(r) + "\n" for r in replies)
+    print(f"{stem}: {len(replies)} replies", flush=True)  # noqa: T201
+    return 0
 
 
 @app.function(gpu="H100", cpu=16, memory=65536, timeout=4 * 3600, volumes={VOLUME_ROOT: volume},
               secrets=[modal.Secret.from_name("huggingface-secret")])  # fmt: skip
-def sample(model: str, adapter: str, splits: list[str], seeds: list[int], options: dict, name: str) -> int:
-    """Scores the model, and the adapter on top of it when one is given, on every split and seed in turn; returns how
-    many eval runs failed."""
+def sample(model: str, adapter: str, task: str, splits: list[str], seeds: list[int], options: dict, name: str) -> int:
+    """Scores the model, and the adapter on top of it when one is given, on every split and seed of the task in turn;
+    returns how many eval runs failed."""
     os.chdir("/workspace")
     serve = [*VLLM_CLI, "serve", _on_volume(model), "--port", str(VLLM_PORT), "--served-model-name", SERVED_NAME,
              *shlex.split(SAMPLE_FLAGS)]  # fmt: skip
@@ -264,7 +299,10 @@ def sample(model: str, adapter: str, splits: list[str], seeds: list[int], option
     try:
         _wait_for_server(server, 1500)
         out.mkdir(parents=True, exist_ok=True)
-        return sum(_score(m, split, seed, options, out) != 0 for m in served for split in splits for seed in seeds)
+        runs = [(m, split, seed) for m in served for split in splits for seed in seeds]
+        if task == "chat":
+            return sum(_chat(m, split, seed, options, out) != 0 for m, split, seed in runs)
+        return sum(_score(m, task, split, seed, options, out) != 0 for m, split, seed in runs)
     finally:
         server.terminate()
         try:
@@ -288,6 +326,7 @@ def main(
     temperature: float = 1.0,
     max_workers: int = 128,
     name: str = "",
+    task: str = "design_remix",
 ):
     if action == "check":
         raise SystemExit(check.remote(config))
@@ -296,8 +335,10 @@ def main(
     if action == "train":
         raise SystemExit(train.remote(config, shlex.split(overrides)))
     if action == "sample":
+        if task not in (*EVAL_TASKS, "chat"):
+            raise SystemExit(f"unknown --task {task}: {', '.join(EVAL_TASKS)} or chat")
         options = {"num_samples": num_samples, "temperature": temperature, "max_workers": max_workers}
         split_list, seed_list = splits.split(","), [int(s) for s in seeds.split(",")]
         run_name = name or f"{Path(adapter or model).name}-{'-'.join(split_list)}"
-        raise SystemExit(sample.remote(model, adapter, split_list, seed_list, options, run_name))
+        raise SystemExit(sample.remote(model, adapter, task, split_list, seed_list, options, run_name))
     raise SystemExit(f"unknown --action {action}: check, merge, train or sample")
