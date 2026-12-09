@@ -15,8 +15,8 @@ from halo.environments.tasks.design.design_graph import (
     postscript_family,
 )
 from halo.environments.tasks.design.reference_solutions import reference_calls, reference_reply
-from halo.environments.tasks.design.remix_rows import build_row
-from halo.environments.tasks.design.remix_task import element_view, grade
+from halo.environments.tasks.design.remix_rows import AURA_OPS, HEADING_PX, build_row
+from halo.environments.tasks.design.remix_task import MAX_TURNS, element_view, grade
 
 
 def node(left, top, width, height, kind="text", text="x", color="#000000", family="Inter", size=20):
@@ -117,6 +117,55 @@ def test_rows_and_oracle():
         names = set(json.loads(row["design"])["nodes"])
         assert names.isdisjoint(NODES)  # IDs are relabelled per row
     assert made > 100
+
+
+# A landing-page hero: a display font for two headings and a tagline, a body font for the button and the footnote.
+HERO = {
+    "hero": node(0, 0, 1440, 900, kind="shape", color="#0b0b0f"),
+    "title": node(200, 200, 800, 80, text="Design at the speed of thought", color="#ffffff", family="Geist", size=64),
+    "kicker": node(200, 140, 300, 30, text="New in Aura", color="#ffffff", family="Geist", size=24),
+    "tagline": node(200, 300, 600, 24, text="Remix any template", color="#aaaaaa", family="Geist", size=18),
+    "button": node(200, 380, 160, 44, text="Start building", color="#0b0b0f", family="Inter", size=16),
+    "note": node(200, 460, 300, 20, text="No card required", color="#aaaaaa", family="Inter", size=14),
+}
+
+
+def test_aura_rows():
+    design = {"source": "test", "design_id": "hero", "width": 1440, "height": 900, "nodes": HERO}
+    design["edges"] = build_edges(HERO)
+    rng = random.Random(0)
+    seen = {}
+    for i in range(600):
+        op = AURA_OPS[i % len(AURA_OPS)]
+        row = build_row(rng, design, op, 1 + i % 2, i % 7 == 0, f"a{i}")
+        if row is None:
+            continue
+        seen[op] = seen.get(op, 0) + 1
+        calls = reference_calls(row)
+        assert len(calls) <= row["budget"] and row["budget"] + 1 <= MAX_TURNS, row["id"]
+        view = json.loads(row["design"])
+        assert grade(reference_reply(row), len(calls), view, row["expected"], row["budget"])["reward"] == 1.0
+        expected = json.loads(row["expected"])
+        if op == "restyle_headings" and expected:
+            # Only the display-font texts above 20 px change; the 18 px tagline in the same font does not.
+            assert {view["nodes"][n]["text"] for n in expected} == {"Design at the speed of thought", "New in Aura"}
+            assert all(view["nodes"][n]["font_size"] > HEADING_PX for n in expected)
+            assert row["min_calls"] == 1 + row["hops"] + 1 + 2  # the target, then its two same-font texts
+        if op == "refont_group" and expected:
+            families = {json.dumps(sorted(v.items())) for v in expected.values()}
+            assert len(families) == 1 and len(expected) in (2, 3)  # one new family over a whole font group
+    assert seen.get("restyle_headings", 0) > 10 and seen.get("refont_group", 0) > 10
+
+
+def test_restyle_headings_needs_a_budget_that_fits():
+    crowd = {
+        f"t{i}": node(10, 30 * i, 100, 20, text=f"line {i}", family="Inter", size=24 + i % 2 * -10) for i in range(12)
+    }
+    design = {"source": "test", "design_id": "crowd", "width": 200, "height": 400, "nodes": crowd}
+    design["edges"] = build_edges(crowd)
+    rng = random.Random(0)
+    assert all(build_row(rng, design, "restyle_headings", 1, False, f"c{i}") is None for i in range(50))
+    assert any(build_row(rng, design, "refont_group", 1, False, f"r{i}") for i in range(50))
 
 
 def test_loaders():

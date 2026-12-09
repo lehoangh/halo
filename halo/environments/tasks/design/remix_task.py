@@ -25,6 +25,7 @@ SYSTEM_PROMPT = (
 )
 
 BUDGET_EXHAUSTED = "Call budget exhausted: no more tool calls are allowed for this instruction."
+MAX_TURNS = 12  # an episode's model turns: the row's calls, at most its budget, then the answer
 TEXT_LIMIT = 200  # characters of an element's text a tool shows
 
 

@@ -2,13 +2,14 @@
 
 A row names its target by a start text and a chain of edges; 15% of chains break, where the right reply is no edit.
 The budget is the fewest calls that solve the row as if it did not break, plus one, so it does not reveal a break.
+``AURA_OPS`` are the edits Aura's editor offers (aura.build/learn/how-to-design), two of them absent from ``OPS``.
 """
 
 import json
 import string
 
 from halo.environments.tasks.design.design_graph import SINGLE
-from halo.environments.tasks.design.remix_task import expected_edits, grade
+from halo.environments.tasks.design.remix_task import MAX_TURNS, expected_edits, grade
 
 OPS = (
     "recolor",
@@ -21,10 +22,34 @@ OPS = (
     "recolor_group",
     "swap_text",
 )
-NEEDS_TARGET = {"center", "scale_font", "recolor_group", "swap_text"}  # must inspect the target itself
+AURA_OPS = (
+    "retext",
+    "recolor",
+    "recolor_group",
+    "scale_font",
+    "align_left",
+    "place_below",
+    "center",
+    "refont_group",
+    "restyle_headings",
+)
+NEEDS_TARGET = {"center", "scale_font", "recolor_group", "swap_text", "refont_group", "restyle_headings"}
 NEEDS_OTHER = {"copy_style": 2, "align_left": 2, "place_below": 2, "swap_text": 1}  # calls to read the other text
 BREAK_RATE = 0.15
 QUOTE_LIMIT = 40
+HEADING_PX = 20  # Aura's heading font style: text larger than 20 px
+FONT_CHOICES = (
+    "Inter",
+    "Geist",
+    "Playfair Display",
+    "Instrument Serif",
+    "Space Grotesk",
+    "DM Sans",
+    "Manrope",
+    "Sora",
+    "Outfit",
+    "JetBrains Mono",
+)
 NEW_TEXTS = (
     "Summer Sale",
     "Book your table",
@@ -97,6 +122,10 @@ def walk(rng, edges, anchor, hops, breaks):
     return chain, node
 
 
+def other_font(rng, family: str) -> str:
+    return rng.choice([f for f in FONT_CHOICES if f.casefold() != family.casefold()])
+
+
 def random_color(rng, avoid=()) -> str:
     while True:
         c = "#" + "".join(f"{rng.randrange(256):02x}" for _ in range(3))
@@ -167,6 +196,26 @@ def op_edit(rng, op, design, target, other):
             f"Recolour the target and every other element that has the same colour as the target to {c}.",
             {nid: {"color": c} for nid in [target, *group]},
         )
+    if op in ("refont_group", "restyle_headings"):
+        group = edges[target]["same_font"]
+        if t["kind"] != "text" or not t["font_family"] or not group:
+            return None
+        family = other_font(rng, t["font_family"])
+        if op == "refont_group":
+            return (
+                f"Change the font family of the target and every other element that has the same font family as the "
+                f'target to "{family}".',
+                {nid: {"font_family": family} for nid in [target, *group]},
+            )
+        members = [target, *group]
+        heads = [nid for nid in members if (nodes[nid]["font_size"] or 0) > HEADING_PX]
+        if not heads or len(heads) == len(members):
+            return None
+        return (
+            f"Headings are texts larger than {HEADING_PX} px. Among the target and every other element that has the "
+            f'same font family as the target, change the font family of the headings to "{family}".',
+            {nid: {"font_family": family} for nid in heads},
+        )
     if op == "swap_text":
         if t["kind"] != "text" or t["text"] == o["text"] or max(len(t["text"]), len(o["text"])) > 200:
             return None
@@ -202,6 +251,13 @@ def relabel(rng, design, row_fields):
     return view, m, expected
 
 
+def reading_calls(op, design, node) -> int:
+    """Calls after the chain: inspecting the target and reading the other text, plus, for restyle_headings,
+    inspecting every element that shares the target's font to read its size."""
+    group = len(design["edges"][node]["same_font"]) if op == "restyle_headings" else 0
+    return (op in NEEDS_TARGET) + NEEDS_OTHER.get(op, 0) + group
+
+
 def build_row(rng, design, op, hops, breaks, row_id):
     edges, nodes = design["edges"], design["nodes"]
     texts = [n for n, v in nodes.items() if v["kind"] == "text"]
@@ -225,6 +281,7 @@ def build_row(rng, design, op, hops, breaks, row_id):
         if made is None:
             return None
         sentence, expected = made
+        subject = target
     else:
         # The chain breaks, so the instruction is worded for a target that does not exist: borrow the wording of
         # the same op applied to some node it fits.
@@ -236,9 +293,11 @@ def build_row(rng, design, op, hops, breaks, row_id):
                 break
         else:
             return None
-        sentence, expected = made[0], {}
-    min_calls = 1 + hops + (op in NEEDS_TARGET) + NEEDS_OTHER.get(op, 0)
+        sentence, expected, subject = made[0], {}, n
+    min_calls = 1 + hops + reading_calls(op, design, subject)
     budget = min_calls + 1
+    if budget + 1 > MAX_TURNS:  # the calls and the answer must fit the episode
+        return None
     view, m, expected = relabel(rng, design, {"expected": expected})
     steps = ", then ".join(chain)
     prompt = (
@@ -269,16 +328,16 @@ def build_row(rng, design, op, hops, breaks, row_id):
     }
 
 
-def build_split(rng, designs, per_design, hops_choices, name):
+def build_split(rng, designs, per_design, hops_choices, name, ops=OPS):
     """Each slot fixes whether its chain breaks and how many steps it has before any retry, so retries cannot shift
     the mix toward the rows that are easiest to make. A slot first retries its own op, then the others."""
     rows = []
     for design in designs:
         for _ in range(per_design):
             breaks, hops = rng.random() < BREAK_RATE, rng.choice(hops_choices)
-            first = OPS[len(rows) % len(OPS)]
-            ops = [first] * 20 + [op for op in rng.sample(OPS, len(OPS)) if op != first for _ in range(5)]
-            for op in ops:
+            first = ops[len(rows) % len(ops)]
+            tries = [first] * 20 + [op for op in rng.sample(ops, len(ops)) if op != first for _ in range(5)]
+            for op in tries:
                 row = build_row(rng, design, op, hops, breaks, f"{name}-{len(rows):05d}")
                 if row:
                     rows.append(row)

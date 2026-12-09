@@ -23,6 +23,8 @@ def reference_calls(row: dict) -> list[tuple[str, dict]]:
             return calls
     if row["op"] in NEEDS_TARGET:
         calls.append(("inspect", {"id": node}))
+    if row["op"] == "restyle_headings":
+        calls += [("inspect", {"id": m}) for m in design["edges"][node]["same_font"]]
     if row.get("other_quote"):
         calls.append(("find", {"text": row["other_quote"]}))
         if row["op"] in INSPECT_OTHER:

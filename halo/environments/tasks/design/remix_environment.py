@@ -8,6 +8,7 @@ from halo.environments.episodes.episode_scoring import EpisodeGrade
 from halo.environments.protocols.native_tool_use import NativeToolUseEnvironment
 from halo.environments.tasks.design.remix_task import (
     BUDGET_EXHAUSTED,
+    MAX_TURNS,
     SYSTEM_PROMPT,
     as_json,
     grade,
@@ -25,7 +26,7 @@ def episode_task(context):
 
 
 class DesignRemixEnvironment(NativeToolUseEnvironment):
-    DEFAULT_MAX_TURNS = 12  # 4-step chains with a second text: 8 calls, the slack call and the answer
+    DEFAULT_MAX_TURNS = MAX_TURNS
     DEFAULT_TOOL_SUCCESS_REWARD = 0.0  # tool use itself earns nothing
     DEFAULT_TOOL_ERROR_PENALTY = 0.0
     requires_answer = True
