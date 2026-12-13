@@ -1,5 +1,6 @@
 """Design remix: graph edges from boxes and styles, the grader, generated rows and their reference solutions, the
-entrance-animation spec and its rows, and the two design loaders, each pinned on hand-built designs."""
+entrance-animation spec and its rows, group animations, and the two design loaders, each pinned on hand-built
+designs."""
 
 import json
 import random
@@ -15,6 +16,7 @@ from halo.environments.tasks.design.design_graph import (
     hex_color,
     postscript_family,
 )
+from halo.environments.tasks.design.group_animation import GROUP_OPS, ORDERS, add_group_animation
 from halo.environments.tasks.design.reference_solutions import reference_calls, reference_reply
 from halo.environments.tasks.design.remix_rows import AURA_OPS, EFFECTS, HEADING_PX, add_animation, build_row
 from halo.environments.tasks.design.remix_task import MAX_TURNS, element_view, grade
@@ -247,6 +249,44 @@ def test_aura_rows():
             families = {json.dumps(sorted(v.items())) for v in expected.values()}
             assert len(families) == 1 and len(expected) in (2, 3)  # one new family over a whole font group
     assert seen.get("restyle_headings", 0) > 10 and seen.get("refont_group", 0) > 10
+
+
+def test_group_animation_rows():
+    design = {"source": "test", "design_id": "hero", "width": 1440, "height": 900, "nodes": HERO}
+    design["edges"] = build_edges(HERO)
+    rng = random.Random(0)
+    made, broken, relations = 0, 0, set()
+    for i in range(300):
+        row = build_row(rng, design, GROUP_OPS[i % len(GROUP_OPS)], 1 + i % 2, i % 7 == 0, f"g{i}")
+        animated = add_group_animation(rng, row) if row else None
+        if animated is None:
+            continue
+        made += 1
+        calls, view = reference_calls(animated), json.loads(animated["design"])
+        spec = json.loads(animated["expected_animations"])
+        args = (len(calls), view, animated["expected"], animated["budget"], animated["expected_animations"])
+        assert animated["budget"] == animated["min_calls"] + 1 and animated["budget"] + 1 <= MAX_TURNS
+        assert f"Call budget: {animated['budget']} tool calls." in animated["prompt"]
+        assert grade(reference_reply(animated), *args)["reward"] == 1.0
+        if not row["answerable"]:
+            broken += 1
+            assert spec == []
+            continue
+        assert len(calls) == animated["min_calls"]
+        target, members, relation = row["target"], json.loads(animated["group_members"]), animated["group_relation"]
+        relations.add(relation)
+        assert set(members) == {target, *view["edges"][target][relation]} and len(members) >= 2
+        key = ORDERS[animated["group_order"]][0]
+        assert [view["nodes"][m][key] for m in members] == sorted(view["nodes"][m][key] for m in members)
+        assert {a["id"] for name, a in calls if name == "inspect"} >= set(members)  # every position is read
+        # The same tweens in reverse order, or the target's alone, miss.
+        delay = {m: next(tw["delay"] for tw in spec if tw["id"] == m) for m in members}
+        flipped = [{**tw, "delay": delay[members[::-1][members.index(tw["id"])]]} for tw in spec]
+        alone = [tw for tw in spec if tw["id"] == target]
+        for animations in (flipped, alone):
+            reply = json.dumps({"edits": json.loads(animated["answer"])["edits"], "animations": animations})
+            assert grade(reply, *args)["reward"] == 0.0
+    assert made > 100 and broken > 10 and relations == {"same_color", "same_font"}
 
 
 def test_restyle_headings_needs_a_budget_that_fits():

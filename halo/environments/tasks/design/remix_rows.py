@@ -423,7 +423,7 @@ ANIMATION_FORMAT = (
 )
 
 
-def _effect_words(effect: str) -> str:
+def effect_words(effect: str) -> str:
     return " and ".join(f"{prop} from {a} to {b}" for prop, a, b in EFFECTS[effect])
 
 
@@ -438,7 +438,7 @@ def add_animation(rng, row: dict) -> dict:
     ease_words = f'with ease "{ease}"' if named else "with GSAP's default ease"
     when = "at the start of the timeline" if start == 0 else f"{start} s into the timeline"
     sentence = (
-        f'Then animate the target in: "{effect}", which tweens {_effect_words(effect)}, over {duration} s '
+        f'Then animate the target in: "{effect}", which tweens {effect_words(effect)}, over {duration} s '
         f"{ease_words}, starting {when}."
     )
     starts = {row["target"]: start} if row["target"] else {}

@@ -1,6 +1,7 @@
 """Reference solutions of design-remix rows: the fewest calls that solve a row, in a careful reader's order, their
 replies and the right answer, as fine-tuning conversations and as the scripted test policy. Over a broken chain the
-reader stops at the element whose edge is null.
+reader stops at the element whose edge is null. A group animation adds an inspect of the target and of every member
+not read yet.
 """
 
 import json
@@ -29,6 +30,13 @@ def reference_calls(row: dict) -> list[tuple[str, dict]]:
         calls.append(("find", {"text": row["other_quote"]}))
         if row["op"] in INSPECT_OTHER:
             calls.append(("inspect", {"id": row["other"]}))
+    if row.get("group_members"):  # the target first, for its list edge, then each member's position
+        members = json.loads(row["group_members"])
+        seen = {args["id"] for name, args in calls if name == "inspect"}
+        for nid in [node, *(m for m in members if m != node)]:
+            if nid not in seen:
+                calls.append(("inspect", {"id": nid}))
+                seen.add(nid)
     return calls
 
 

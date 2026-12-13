@@ -46,6 +46,8 @@ context_fields: [design, expected, budget, expected_animations]
 
 `competition/make_animate_split.py` writes `test_animate` (every row animated, on the test designs) and `train_animate` (half animated, on the train designs) from a seed of its own, so the shipped splits do not change.
 
+A group animation names a set and an order instead of elements: the target and every element in its `same_color` or `same_font` edge play one effect in turn, each a stated stagger after the one before, top to bottom by `top` or left to right by `left` (`add_group_animation` in `group_animation.py`). A group holds 2 to 5 elements, and neighbours lie at least 4 px apart on the stated key, so the order has one reading. The model has to inspect every member to read its position. So the budget is the reference solution's calls plus one: `reference_calls` adds an inspect of the target and of each member not read yet. Over a broken chain the budget counts a group of random size, so it does not reveal the break. `make_animate_split.py` also writes `test_animate_group` and `train_animate_group`, every row with a group, from an rng of their own, so the other two splits do not change.
+
 ## Evaluation
 
 ```bash

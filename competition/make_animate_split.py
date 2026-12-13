@@ -8,8 +8,11 @@ change.
 |----------------|---------|-------|-----------------|----------|
 | test_animate   | test    | 1-3   | 4               | all      |
 | train_animate  | train   | 1-3   | 6               | half     |
+| test_animate_group  | test  | 1-3 | up to 4         | all, a group each (group_animation) |
+| train_animate_group | train | 1-3 | up to 3         | all, a group each |
 
-train_animate keeps half its rows plain, so a model trained on it keeps the plain task. Evaluate with
+train_animate keeps half its rows plain, so a model trained on it keeps the plain task. The group splits come from
+an rng of their own, so the first two do not change. Evaluate with
 `--context_fields design expected budget expected_animations`.
 """
 
@@ -23,9 +26,11 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts" /
 
 from prepare_design_remix import read_designs  # noqa: E402
 
+from halo.environments.tasks.design.group_animation import build_group_split, group_stats  # noqa: E402
 from halo.environments.tasks.design.remix_rows import build_animated_split, split_stats  # noqa: E402
 
 PLAN = {"test_animate": ("test", 4, 1.0), "train_animate": ("train", 6, 0.5)}
+GROUP_PLAN = {"test_animate_group": ("test", 4), "train_animate_group": ("train", 3)}
 
 
 def main():
@@ -47,6 +52,13 @@ def main():
             for row in rows:
                 f.write(json.dumps(row) + "\n")
         stats[name] = split_stats(rows)
+    group_rng = random.Random(f"animate-group-{args.seed}")
+    for name, (source, per_design) in GROUP_PLAN.items():
+        rows = build_group_split(group_rng, designs[source], per_design, (1, 2, 3), name)
+        with open(out / f"{name}.jsonl", "w") as f:
+            for row in rows:
+                f.write(json.dumps(row) + "\n")
+        stats[name] = {**split_stats(rows), **group_stats(rows)}
     (out / "stats.json").write_text(json.dumps(stats, indent=1) + "\n")
     print(json.dumps(stats, indent=1))  # noqa: T201
 
