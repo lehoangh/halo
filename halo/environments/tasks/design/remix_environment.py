@@ -1,6 +1,7 @@
 """``design_remix``: a per-episode design graph read through ``find`` and ``inspect`` within a call budget.
 
-The graph travels in episode context (``context_fields: design expected budget``), never in the prompt.
+The graph travels in episode context (``context_fields: design expected budget``), never in the prompt. Rows that also
+ask for an entrance animation add ``expected_animations`` to the context fields.
 """
 
 from halo.environments.episodes.episode_keys import CONTEXT_KEY
@@ -71,9 +72,15 @@ class DesignRemixEnvironment(NativeToolUseEnvironment):
         return reply_to_inspect(design, id)
 
     def _grade(self, trajectory):
-        design, expected, budget = episode_task(trajectory.info.get(CONTEXT_KEY))
+        context = trajectory.info.get(CONTEXT_KEY)
+        design, expected, budget = episode_task(context)
         return grade(
-            self._final_answer(trajectory), trajectory.info.get("tool_calls_made", 0), design, expected, budget
+            self._final_answer(trajectory),
+            trajectory.info.get("tool_calls_made", 0),
+            design,
+            expected,
+            budget,
+            (context or {}).get("expected_animations"),  # None on a row that asks for no animation
         )
 
     def _grade_episode(self, trajectory, context=None):
@@ -84,5 +91,8 @@ class DesignRemixEnvironment(NativeToolUseEnvironment):
         g = self._grade(trajectory)
         for key in ("answerable", "abstained", "over_budget", "valid", "right_targets"):
             metrics[f"outcome/{key}"] = float(g[key])
+        if g["animated"]:
+            for key in ("edits_correct", "animation_valid", "animation_correct"):
+                metrics[f"outcome/{key}"] = float(g[key])
         metrics["episode/tool_calls"] = float(trajectory.info.get("tool_calls_made", 0))
         return metrics

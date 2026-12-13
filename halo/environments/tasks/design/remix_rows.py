@@ -352,10 +352,18 @@ def build_split(rng, designs, per_design, hops_choices, name, ops=OPS):
 
 
 def policy_score(rows, policy) -> float:
+    """Mean reward of a policy that maps a row to its full reply (a dict)."""
     total = 0.0
     for row in rows:
-        reply = json.dumps({"edits": policy(row)})
-        total += grade(reply, row["min_calls"], json.loads(row["design"]), row["expected"], row["budget"])["reward"]
+        reply = json.dumps(policy(row))
+        total += grade(
+            reply,
+            row["min_calls"],
+            json.loads(row["design"]),
+            row["expected"],
+            row["budget"],
+            row.get("expected_animations"),
+        )["reward"]
     return round(total / max(len(rows), 1), 4)
 
 
@@ -366,15 +374,101 @@ def split_stats(rows) -> dict:
             out[str(row[key])] = out.get(str(row[key]), 0) + 1
         return dict(sorted(out.items()))
 
-    return {
+    def with_animations(row, edits, animations):
+        return {"edits": edits, "animations": animations} if row.get("expected_animations") else {"edits": edits}
+
+    stats = {
         "rows": len(rows),
         "by_op": count("op"),
         "by_hops": count("hops"),
         "by_source": count("source"),
         "breaks": sum(not r["answerable"] for r in rows),
-        "oracle": policy_score(rows, lambda r: expected_edits(r["expected"])),
-        "always_no_edit": policy_score(rows, lambda r: []),
+        "oracle": policy_score(rows, lambda r: json.loads(r["answer"])),
+        "always_no_edit": policy_score(rows, lambda r: {"edits": []}),
         "edit_anchor_instead": policy_score(
-            rows, lambda r: [{"id": r["anchor"], "set": c} for c in json.loads(r["expected"]).values()][:1]
+            rows,
+            lambda r: {"edits": [{"id": r["anchor"], "set": c} for c in json.loads(r["expected"]).values()][:1]},
         ),
     }
+    if any(r.get("expected_animations") is not None for r in rows):
+        stats["animated"] = sum(r.get("expected_animations") is not None for r in rows)
+        stats["by_effect"] = count("effect")
+        stats["edits_right_animation_missing"] = policy_score(
+            rows, lambda r: with_animations(r, expected_edits(r["expected"]), [])
+        )
+    return stats
+
+
+# -- entrance animations ---------------------------------------------------------------------------------------------
+
+# Each effect is a set of fromTo tweens, (property, from, to); every one ends at the element's own state.
+EFFECTS = {
+    "fade in": (("opacity", 0, 1),),
+    "rise in": (("y", 40, 0), ("opacity", 0, 1)),
+    "drop in": (("y", -40, 0), ("opacity", 0, 1)),
+    "slide in from the left": (("x", -80, 0), ("opacity", 0, 1)),
+    "slide in from the right": (("x", 80, 0), ("opacity", 0, 1)),
+    "pop in": (("scale", 0.6, 1), ("opacity", 0, 1)),
+    "spin in": (("rotation", -90, 0), ("opacity", 0, 1)),
+}
+ANIMATION_EASES = ("none", "power1.out", "power2.out", "power3.out", "power2.inOut", "sine.out", "back.out")
+DURATIONS = (0.4, 0.5, 0.6, 0.8, 1.0, 1.2)
+STARTS = (0, 0, 0.2, 0.3, 0.5, 1.0)
+STAGGERS = (0.1, 0.15, 0.2, 0.3)
+DEFAULT_EASE_RATE = 0.25  # instructions that name no ease, so the reply takes GSAP's default (power1.out)
+ANIMATION_FORMAT = (
+    'Reply with {"edits": [...], "animations": [...]}. Each animation is a GSAP fromTo tween on one element and one '
+    'property: {"id", "property", "from", "to", "duration", "delay", "ease"}, all on one timeline, where delay is '
+    "the tween's start time in seconds. If the target does not exist, reply with no edits and no animations."
+)
+
+
+def _effect_words(effect: str) -> str:
+    return " and ".join(f"{prop} from {a} to {b}" for prop, a, b in EFFECTS[effect])
+
+
+def add_animation(rng, row: dict) -> dict:
+    """The row with an entrance-animation clause after its edit: the target (and, for swap_text, the other text a
+    stagger later) plays one effect. Over a broken chain the clause stays and the expected spec is empty. The call
+    budget does not change: the clause names only elements the edit already reaches."""
+    effect = rng.choice(sorted(EFFECTS))
+    duration, start = rng.choice(DURATIONS), rng.choice(STARTS)
+    named = rng.random() >= DEFAULT_EASE_RATE
+    ease = rng.choice(ANIMATION_EASES) if named else "power1.out"
+    ease_words = f'with ease "{ease}"' if named else "with GSAP's default ease"
+    when = "at the start of the timeline" if start == 0 else f"{start} s into the timeline"
+    sentence = (
+        f'Then animate the target in: "{effect}", which tweens {_effect_words(effect)}, over {duration} s '
+        f"{ease_words}, starting {when}."
+    )
+    starts = {row["target"]: start} if row["target"] else {}
+    if row["op"] == "swap_text":
+        stagger = rng.choice(STAGGERS)
+        sentence += (
+            f' Then animate the text "{row["other_quote"]}" the same way, starting {stagger} s after the target.'
+        )
+        if row["target"]:
+            starts[row["other"]] = round(start + stagger, 3)
+    tweens = [
+        {"id": nid, "property": prop, "from": a, "to": b, "duration": duration, "delay": t, "ease": ease}
+        for nid, t in starts.items()
+        for prop, a, b in EFFECTS[effect]
+    ]
+    out = dict(row)
+    out["prompt"] = f"{row['prompt']}\nAnimation: {sentence}\n{ANIMATION_FORMAT}"
+    out["effect"] = effect
+    out["expected_animations"] = json.dumps(tweens)
+    out["answer"] = json.dumps({"edits": expected_edits(row["expected"]), "animations": tweens})
+    return out
+
+
+def build_animated_split(rng, designs, per_design, hops_choices, name, rate: float) -> list[dict]:
+    """build_split's rows, a ``rate`` share of them with an animation clause (add_animation). The other rows carry
+    ``expected_animations: None`` and ``effect: None``, so every row has the columns and grades as a plain row."""
+    rows = []
+    for row in build_split(rng, designs, per_design, hops_choices, name):
+        if rng.random() < rate:
+            rows.append(add_animation(rng, row))
+        else:
+            rows.append({**row, "effect": None, "expected_animations": None})
+    return rows

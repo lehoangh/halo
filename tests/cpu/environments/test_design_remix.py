@@ -1,11 +1,12 @@
-"""Design remix: graph edges from boxes and styles, the grader, generated rows and their reference solutions, and the
-two design loaders, each pinned on hand-built designs."""
+"""Design remix: graph edges from boxes and styles, the grader, generated rows and their reference solutions, the
+entrance-animation spec and its rows, and the two design loaders, each pinned on hand-built designs."""
 
 import json
 import random
 
 import pytest
 
+from halo.environments.tasks.design.animation import EASES, parse_spec, specs_match, value_at
 from halo.environments.tasks.design.design_graph import (
     build_edges,
     build_genposter_design,
@@ -15,7 +16,7 @@ from halo.environments.tasks.design.design_graph import (
     postscript_family,
 )
 from halo.environments.tasks.design.reference_solutions import reference_calls, reference_reply
-from halo.environments.tasks.design.remix_rows import AURA_OPS, HEADING_PX, build_row
+from halo.environments.tasks.design.remix_rows import AURA_OPS, EFFECTS, HEADING_PX, add_animation, build_row
 from halo.environments.tasks.design.remix_task import MAX_TURNS, element_view, grade
 
 
@@ -83,6 +84,97 @@ def test_grade():
     assert grade(json.dumps({"edits": []}), 1, DESIGN, "{}")["reward"] == 1.0  # broken chain: no edit is right
     assert grade("no json here", 1, DESIGN, "{}")["reward"] == 0.0
     assert "edges" in element_view(DESIGN, "title") and element_view(DESIGN, "zz") is None
+
+
+def tween(nid="title", prop="opacity", a=0, b=1, duration=0.8, delay=0.2, ease="power2.out"):
+    return {"id": nid, "property": prop, "from": a, "to": b, "duration": duration, "delay": delay, "ease": ease}
+
+
+def test_eases_follow_gsap():
+    # GSAP 3.15.1 values (competition/check_animation_gsap.py compares every ease with GSAP itself).
+    assert EASES["power2.out"](0.5) == pytest.approx(0.875)
+    assert EASES["power1.inOut"](0.25) == pytest.approx(0.125)
+    assert EASES["power2"](0.3) == EASES["power2.out"](0.3)  # a bare name is the out ease
+    assert EASES["back.out"](0.6) > 1  # back overshoots
+    for ease in EASES.values():
+        assert ease(0) == pytest.approx(0, abs=1e-12) and ease(1) == pytest.approx(1)
+    one = parse_spec([tween()], {"title"})[0]
+    assert value_at(one, 0) == 0 and value_at(one, 0.2) == 0  # a fromTo holds its from value before its start
+    assert value_at(one, 0.6) == pytest.approx(0.875) and value_at(one, 5) == 1
+
+
+def test_spec_is_refused_when_malformed():
+    ids = {"title", "button"}
+    assert parse_spec([{k: v for k, v in tween().items() if k not in ("delay", "ease")}], ids)[0]["ease"] == (
+        "power1.out"
+    )  # GSAP's default ease
+    for bad in (
+        [tween(nid="nope")],
+        [tween(prop="color")],
+        [tween(ease="wobble")],
+        [tween(duration=0)],
+        [tween(a=2)],  # opacity above 1
+        [tween(a=True)],
+        [tween(), tween(a=0.5)],  # two tweens on one pair
+        [{**tween(), "stagger": 0.1}],
+        {"id": "title"},
+    ):
+        with pytest.raises(ValueError):
+            parse_spec(bad, ids)
+
+
+def test_specs_match_by_how_they_play():
+    ids = {"title", "button"}
+    a = parse_spec([tween(), tween("button", "y", 40, 0)], ids)
+    assert specs_match(a, parse_spec([tween("button", "y", 40, 0, ease="power2"), tween()], ids))
+    assert not specs_match(a, parse_spec([tween(), tween("button", "y", 40, 0, delay=0.5)], ids))
+    assert not specs_match(a, parse_spec([tween(), tween("button", "y", 40, 0, ease="back.out")], ids))
+    assert not specs_match(a, parse_spec([tween()], ids))  # a pair left out
+
+
+def test_grade_with_animations():
+    expected = json.dumps({"button": {"color": "#ff0000"}})
+    edits = [{"id": "button", "set": {"color": "#ff0000"}}]
+    want = json.dumps([tween("button")])
+    both = json.dumps({"edits": edits, "animations": [tween("button", ease="power2")]})
+    assert grade(both, 3, DESIGN, expected, 4, want)["reward"] == 1.0
+    g = grade(json.dumps({"edits": edits}), 3, DESIGN, expected, 4, want)
+    assert g["reward"] == 0.0 and g["edits_correct"] and g["animation_valid"] and not g["animation_correct"]
+    g = grade(json.dumps({"edits": edits, "animations": [tween("zz")]}), 3, DESIGN, expected, 4, want)
+    assert g["reward"] == 0.0 and not g["animation_valid"]
+    # A row with no animation clause ignores the key, so the plain rows grade as they always have.
+    assert grade(json.dumps({"edits": edits, "animations": "junk"}), 3, DESIGN, expected, 4)["reward"] == 1.0
+    # A broken chain wants no edit and no animation.
+    assert grade(json.dumps({"edits": [], "animations": []}), 1, DESIGN, "{}", 4, "[]")["reward"] == 1.0
+    assert grade(json.dumps({"edits": [], "animations": [tween()]}), 1, DESIGN, "{}", 4, "[]")["reward"] == 0.0
+
+
+def test_animated_rows_and_oracle():
+    design = {"source": "test", "design_id": "d0", **DESIGN}
+    rng = random.Random(0)
+    made = swaps = 0
+    for i in range(400):
+        op = ("recolor", "retext", "swap_text", "scale_font", "center")[i % 5]
+        row = build_row(rng, design, op, 1 + i % 2, i % 7 == 0, f"t{i}")
+        if row is None:
+            continue
+        animated = add_animation(rng, row)
+        made += 1
+        calls = reference_calls(animated)
+        assert calls == reference_calls(row) and animated["budget"] == row["budget"]  # the clause costs no call
+        view, spec = json.loads(animated["design"]), json.loads(animated["expected_animations"])
+        args = (len(calls), view, animated["expected"], animated["budget"], animated["expected_animations"])
+        assert grade(reference_reply(animated), *args)["reward"] == 1.0
+        assert grade(reference_reply(row), *args)["reward"] == float(not row["answerable"])
+        assert row["prompt"] in animated["prompt"] and animated["effect"] in animated["prompt"]
+        if not row["answerable"]:
+            assert spec == []
+            continue
+        targets = {tw["id"] for tw in spec}
+        assert targets == ({row["target"], row["other"]} if op == "swap_text" else {row["target"]})
+        assert len(spec) == len(targets) * len(EFFECTS[animated["effect"]])
+        swaps += op == "swap_text"
+    assert made > 100 and swaps > 10
 
 
 def test_rows_and_oracle():

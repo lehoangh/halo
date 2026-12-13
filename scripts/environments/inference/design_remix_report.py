@@ -8,7 +8,9 @@ report their success rate. Intervals are 95% percentile bootstraps over rows, 20
 
 Failure causes, for answerable rows: no_json (no parsable reply), invalid (unknown element or attribute),
 false_no_edit (replied no edit), wrong_target (edited other elements than the expected ones), wrong_value (right
-elements, wrong values), over_budget. For broken chains: false_edit (edited anything).
+elements, wrong values), over_budget. For broken chains: false_edit (edited anything). On a row that also asks for
+an animation (``expected_animations``), with the edits right: animation_invalid (a spec parse_spec refuses) or
+animation_wrong (one that plays differently).
 """
 
 import argparse
@@ -55,6 +57,8 @@ def cause(g):
         return "no_json"
     if not g["valid"]:
         return "invalid"
+    if g["edits_correct"]:  # only an animation row gets here with the edits right
+        return "animation_wrong" if g["animation_valid"] else "animation_invalid"
     if not g["answerable"]:
         return "false_edit"
     if g["abstained"]:
@@ -79,13 +83,21 @@ def summarise(path):
             per_row[row_id].append(float(ep.get("reward", 0)))
             continue
         calls = info.get("tool_calls_made", 0)
-        g = grade(info.get("final_response"), calls, json.loads(row["design"]), row["expected"], row["budget"])
+        g = grade(
+            info.get("final_response"),
+            calls,
+            json.loads(row["design"]),
+            row["expected"],
+            row["budget"],
+            row.get("expected_animations"),
+        )
         if abs(g["reward"] - float(ep.get("reward", g["reward"]))) > 1e-9:
             mismatches += 1
         per_row[row_id].append(g["reward"])
         causes[cause(g)] += 1
-        for key in ("op", "hops", "source"):
-            by[f"{key}={row[key]}"].append(g["reward"])
+        for key in ("op", "hops", "source", "effect"):
+            if row.get(key) is not None:
+                by[f"{key}={row[key]}"].append(g["reward"])
     means = [sum(v) / len(v) for v in per_row.values()]
     n_eps = sum(len(v) for v in per_row.values())
     out = {

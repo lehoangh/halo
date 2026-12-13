@@ -1,11 +1,12 @@
 """The design-remix task: the two tools' views of a design graph, their replies, the system prompt, and the grader.
 
-A reply is JSON, {"edits": [{"id": ..., "set": {attribute: value}}]}. It scores 1 when applying it to the design gives
-exactly the expected design, and 0 over the instruction's call budget.
+A reply is JSON, {"edits": [{"id": ..., "set": {attribute: value}}]}, plus "animations" on a row that asks for one.
+It scores 1 when it gives exactly the expected design (and animation), and 0 over the instruction's call budget.
 """
 
 import json
 
+from halo.environments.tasks.design.animation import parse_spec, specs_match
 from halo.environments.tasks.design.design_graph import EDITABLE, NUMERIC, hex_color
 
 SYSTEM_PROMPT = (
@@ -162,8 +163,12 @@ def expected_edits(expected) -> list[dict]:
     return [{"id": nid, "set": changes} for nid, changes in sorted(as_json(expected).items())]
 
 
-def grade(response, calls: int, design: dict, expected, budget: int | None = None) -> dict:
-    """Reward and diagnostics for one episode."""
+def grade(response, calls: int, design: dict, expected, budget: int | None = None, expected_animations=None) -> dict:
+    """Reward and diagnostics for one episode.
+
+    ``expected_animations`` is None for a row that asks for no animation: the reply's ``animations`` key is then
+    ignored, so those rows grade as they always have. Otherwise it is the expected spec (``[]`` over a broken chain),
+    and the reply's ``animations`` (missing means ``[]``) has to play the same (``animation.specs_match``)."""
     expected = as_json(expected)
     claim = parse_claim(response)
     edits = claim.get("edits") if claim is not None else None
@@ -178,7 +183,18 @@ def grade(response, calls: int, design: dict, expected, budget: int | None = Non
         except (ValueError, TypeError):
             final = None
     target = state_after(start, expected_edits(expected))
-    correct = valid and states_equal(final, target)
+    edits_correct = valid and states_equal(final, target)
+    animated = expected_animations is not None
+    animation_valid = animation_correct = True
+    if animated:
+        want = parse_spec(as_json(expected_animations), design["nodes"].keys())
+        try:
+            got = parse_spec(claim.get("animations", []), design["nodes"].keys()) if claim is not None else None
+        except (ValueError, TypeError):
+            got = None
+        animation_valid = got is not None
+        animation_correct = animation_valid and specs_match(got, want)
+    correct = edits_correct and animation_correct
     touched = {str(e.get("id")) for e in edits if isinstance(e, dict)} if isinstance(edits, list) else set()
     return {
         "reward": float(correct and not over_budget),
@@ -188,4 +204,8 @@ def grade(response, calls: int, design: dict, expected, budget: int | None = Non
         "parsed": claim is not None,
         "valid": valid,
         "right_targets": touched == set(expected),
+        "animated": animated,
+        "edits_correct": edits_correct,
+        "animation_valid": animation_valid,
+        "animation_correct": animation_correct,
     }

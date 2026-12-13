@@ -33,6 +33,10 @@ def reference_calls(row: dict) -> list[tuple[str, dict]]:
 
 
 def reference_reply(row: dict) -> str:
+    if row.get("expected_animations") is not None:
+        return json.dumps(
+            {"edits": expected_edits(row["expected"]), "animations": json.loads(row["expected_animations"])}
+        )
     return json.dumps({"edits": expected_edits(row["expected"])})
 
 

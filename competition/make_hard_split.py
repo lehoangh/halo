@@ -60,7 +60,7 @@ def main():
                 f.write(json.dumps(row) + "\n")
         stats[name] = split_stats(rows)
     (out / "stats.json").write_text(json.dumps(stats, indent=1) + "\n")
-    print(json.dumps(stats, indent=1))
+    print(json.dumps(stats, indent=1))  # noqa: T201
 
 
 if __name__ == "__main__":

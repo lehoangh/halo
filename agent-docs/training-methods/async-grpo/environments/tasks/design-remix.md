@@ -32,6 +32,20 @@ A call past the budget returns a refusal and still counts. Calls are counted per
 
 The reply is JSON, `{"edits": [{"id": ..., "set": {attribute: value}}]}`, with `text`, `color`, `font_family`, `font_size`, `font_weight`, `left` and `top` editable (`halo/environments/tasks/design/remix_task.py`). It scores 1 when applying it to the design gives exactly the expected design and the episode stayed within its budget, and 0 otherwise: a missed change, an extra change, an unknown element or attribute and a reply over the budget all score 0. Numbers match within 1 px (font weight exactly), colours as `#rrggbb`, font families case-blind. `rollout_metrics` adds `outcome/answerable`, `outcome/abstained`, `outcome/over_budget`, `outcome/valid`, `outcome/right_targets` and `episode/tool_calls`.
 
+## Entrance animations
+
+A row can also ask for an entrance animation after the edit (`add_animation` in `remix_rows.py`): the target, and for a text swap the other text a stagger later, plays one of seven effects (fade, rise, drop, slide from either side, pop, spin), each a set of `fromTo` tweens the instruction spells out, over a stated duration and ease, from a stated start. A quarter of these instructions name no ease, so the reply takes GSAP's default, `power1.out`. The clause names only elements the edit already reaches, so the call budget does not change. Over a broken chain the clause stays and the right reply has no edits and no animations.
+
+The reply then adds `"animations"`: a list of tweens `{"id", "property", "from", "to", "duration", "delay", "ease"}` on one GSAP timeline, `delay` being the start in seconds (default 0) and `ease` one of GSAP's `none`, `power1`–`power4`, `sine` and `back` in their `.in`, `.out` and `.inOut` forms, a bare name being `.out` (`halo/environments/tasks/design/animation.py`). Properties are `opacity`, `x`, `y`, `scale` and `rotation`. Each tween runs as `tl.fromTo(el, {[property]: from}, {[property]: to, duration, ease}, delay)` on a paused `gsap.timeline()` (`gsap_timeline_js`), so a fromTo holds its `from` value before its start. An unknown key, element, property or ease, a value out of range and two tweens on one (element, property) pair make the spec invalid.
+
+The row's `expected_animations` column holds the expected spec as JSON text, or null on a row with no animation clause, whose `animations` key is then ignored. With it, a reply scores 1 only when its edits are right and its spec plays the same: the same (element, property) pairs, each within 0.02 (opacity, scale), 1 px (x, y) or 1° (rotation) at 41 evenly spaced times over both timelines. So an ease alias or a reordered list scores the same. The ease formulas are GSAP 3.15.1's; `competition/check_animation_gsap.py` seeks a real GSAP timeline in Node at 200 times per ease and finds every value within 5e-7 of `value_at`. `rollout_metrics` adds `outcome/edits_correct`, `outcome/animation_valid` and `outcome/animation_correct` on these rows.
+
+```yaml
+context_fields: [design, expected, budget, expected_animations]
+```
+
+`competition/make_animate_split.py` writes `test_animate` (every row animated, on the test designs) and `train_animate` (half animated, on the train designs) from a seed of its own, so the shipped splits do not change.
+
 ## Evaluation
 
 ```bash
@@ -39,4 +53,4 @@ python scripts/environments/inference/eval_env.py --env_type design_remix --data
     --context_fields design expected budget --base_url <server>/v1 --model <model> --num_samples 4
 ```
 
-`scripts/environments/inference/design_remix_report.py` re-grades an eval's trajectory file against its rows and breaks success down by edit, chain length and design source, with a bootstrap interval and the failure causes. `scripts/environments/inference/scripted_design_server.py` serves the reference policy (`oracle`, scores 1.0) and an always-no-edit policy (`no_edit`) behind an OpenAI-compatible endpoint, to check the pipeline end to end without a model.
+`scripts/environments/inference/design_remix_report.py` re-grades an eval's trajectory file against its rows and breaks success down by edit, chain length, design source and animation effect, with a bootstrap interval and the failure causes (`animation_invalid` and `animation_wrong` when the edits are right and the animation is not). `scripts/environments/inference/scripted_design_server.py` serves the reference policy (`oracle`, scores 1.0) and an always-no-edit policy (`no_edit`) behind an OpenAI-compatible endpoint, to check the pipeline end to end without a model.
