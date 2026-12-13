@@ -10,7 +10,6 @@ from halo.environments.tasks.design.reference_solutions import reference_calls
 from halo.environments.tasks.design.remix_rows import (
     ANIMATION_EASES,
     ANIMATION_FORMAT,
-    BREAK_RATE,
     DEFAULT_EASE_RATE,
     DURATIONS,
     EFFECTS,
@@ -18,7 +17,6 @@ from halo.environments.tasks.design.remix_rows import (
     OPS,
     STAGGERS,
     STARTS,
-    build_row,
     effect_words,
     policy_score,
 )
@@ -91,27 +89,6 @@ def add_group_animation(rng: random.Random, row: dict) -> dict | None:
     out["expected_animations"] = json.dumps(tweens)
     out["answer"] = json.dumps({"edits": expected_edits(row["expected"]), "animations": tweens})
     return out
-
-
-def build_group_split(rng: random.Random, designs: list, per_design: int, hops_choices, name: str) -> list[dict]:
-    """Rows that all carry a group-animation clause. Each slot fixes whether its chain breaks and its steps before
-    any retry, then tries ops until a row takes a group, so a design with no group of the right size gives fewer
-    rows."""
-    rows = []
-    for design in designs:
-        for _ in range(per_design):
-            breaks, hops = rng.random() < BREAK_RATE, rng.choice(hops_choices)
-            first = GROUP_OPS[len(rows) % len(GROUP_OPS)]
-            for op in [first] * 10 + [op for op in rng.sample(GROUP_OPS, len(GROUP_OPS)) for _ in range(3)]:
-                row = build_row(rng, design, op, hops, breaks, f"{name}-pending")
-                row = add_group_animation(rng, row) if row else None
-                if row:
-                    rows.append(row)
-                    break
-    rng.shuffle(rows)
-    for i, row in enumerate(rows):
-        row["id"] = f"{name}-{i:05d}"
-    return rows
 
 
 def group_stats(rows: list[dict]) -> dict:

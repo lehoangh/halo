@@ -1,7 +1,7 @@
 """Reference solutions of design-remix rows: the fewest calls that solve a row, in a careful reader's order, their
 replies and the right answer, as fine-tuning conversations and as the scripted test policy. Over a broken chain the
 reader stops at the element whose edge is null. A group animation adds an inspect of the target and of every member
-not read yet.
+not read yet, and a parallax scene an inspect of the target when it was not read yet.
 """
 
 import json
@@ -37,15 +37,18 @@ def reference_calls(row: dict) -> list[tuple[str, dict]]:
             if nid not in seen:
                 calls.append(("inspect", {"id": nid}))
                 seen.add(nid)
+    if row.get("expected_scene") is not None and ("inspect", {"id": node}) not in calls:  # its edges name the layers
+        calls.append(("inspect", {"id": node}))
     return calls
 
 
 def reference_reply(row: dict) -> str:
+    reply = {"edits": expected_edits(row["expected"])}
     if row.get("expected_animations") is not None:
-        return json.dumps(
-            {"edits": expected_edits(row["expected"]), "animations": json.loads(row["expected_animations"])}
-        )
-    return json.dumps({"edits": expected_edits(row["expected"])})
+        reply["animations"] = json.loads(row["expected_animations"])
+    if row.get("expected_scene") is not None:
+        reply["scene"] = json.loads(row["expected_scene"])
+    return json.dumps(reply)
 
 
 def conversation(row: dict, system_prompt: str) -> list[dict]:

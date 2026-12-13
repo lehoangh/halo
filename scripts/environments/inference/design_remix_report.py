@@ -10,7 +10,8 @@ Failure causes, for answerable rows: no_json (no parsable reply), invalid (unkno
 false_no_edit (replied no edit), wrong_target (edited other elements than the expected ones), wrong_value (right
 elements, wrong values), over_budget. For broken chains: false_edit (edited anything). On a row that also asks for
 an animation (``expected_animations``), with the edits right: animation_invalid (a spec parse_spec refuses) or
-animation_wrong (one that plays differently).
+animation_wrong (one that plays differently); on one that stages a scene (``expected_scene``), scene_invalid or
+scene_wrong the same way.
 """
 
 import argparse
@@ -57,8 +58,10 @@ def cause(g):
         return "no_json"
     if not g["valid"]:
         return "invalid"
-    if g["edits_correct"]:  # only an animation row gets here with the edits right
-        return "animation_wrong" if g["animation_valid"] else "animation_invalid"
+    if g["edits_correct"]:  # only an animation or scene row gets here with the edits right
+        if not g["animation_correct"]:
+            return "animation_wrong" if g["animation_valid"] else "animation_invalid"
+        return "scene_wrong" if g["scene_valid"] else "scene_invalid"
     if not g["answerable"]:
         return "false_edit"
     if g["abstained"]:
@@ -90,12 +93,13 @@ def summarise(path):
             row["expected"],
             row["budget"],
             row.get("expected_animations"),
+            row.get("expected_scene"),
         )
         if abs(g["reward"] - float(ep.get("reward", g["reward"]))) > 1e-9:
             mismatches += 1
         per_row[row_id].append(g["reward"])
         causes[cause(g)] += 1
-        for key in ("op", "hops", "source", "effect"):
+        for key in ("op", "hops", "source", "effect", "scene_relation", "scene_middle_edge"):
             if row.get(key) is not None:
                 by[f"{key}={row[key]}"].append(g["reward"])
     means = [sum(v) / len(v) for v in per_row.values()]

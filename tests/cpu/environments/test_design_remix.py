@@ -18,9 +18,10 @@ from halo.environments.tasks.design.design_graph import (
 )
 from halo.environments.tasks.design.group_animation import GROUP_OPS, ORDERS, add_group_animation
 from halo.environments.tasks.design.reference_solutions import reference_calls, reference_reply
-from halo.environments.tasks.design.remix_rows import AURA_OPS, EFFECTS, HEADING_PX, add_animation, build_row
+from halo.environments.tasks.design.remix_rows import AURA_OPS, EFFECTS, HEADING_PX, OPS, add_animation, build_row
 from halo.environments.tasks.design.remix_task import MAX_TURNS, element_view, grade
-from halo.environments.tasks.design.scene import parse_scene, scenes_match
+from halo.environments.tasks.design.scene import SCENE_FORMAT, parse_scene, scenes_match
+from halo.environments.tasks.design.scene_rows import FRONT_RELATIONS, add_scene
 
 
 def node(left, top, width, height, kind="text", text="x", color="#000000", family="Inter", size=20):
@@ -353,6 +354,47 @@ def test_group_animation_rows():
             reply = json.dumps({"edits": json.loads(animated["answer"])["edits"], "animations": animations})
             assert grade(reply, *args)["reward"] == 0.0
     assert made > 100 and broken > 10 and relations == {"same_color", "same_font"}
+
+
+def test_scene_rows_and_oracle():
+    design = {"source": "test", "design_id": "hero", "width": 1440, "height": 900, "nodes": HERO}
+    design["edges"] = build_edges(HERO)
+    rng = random.Random(0)
+    made, broken, relations, middles = 0, 0, set(), set()
+    for i in range(300):
+        row = build_row(rng, design, OPS[i % len(OPS)], 1 + i % 2, i % 7 == 0, f"s{i}")
+        staged = add_scene(rng, row) if row else None
+        if staged is None:
+            continue
+        made += 1
+        calls, view, want = reference_calls(staged), json.loads(staged["design"]), json.loads(staged["expected_scene"])
+        args = (len(calls), view, staged["expected"], staged["budget"])
+
+        def score(reply_scene, staged=staged, args=args):
+            reply = json.dumps({"edits": json.loads(staged["answer"])["edits"], "scene": reply_scene})
+            return grade(reply, *args, expected_scene=staged["expected_scene"])["reward"]
+
+        assert staged["budget"] == staged["min_calls"] + 1 and staged["budget"] + 1 <= MAX_TURNS
+        assert f"Call budget: {staged['budget']} tool calls." in staged["prompt"]
+        assert "\nScene: Then stage a 2.5D parallax shot" in staged["prompt"] and SCENE_FORMAT in staged["prompt"]
+        assert grade(reference_reply(staged), *args, expected_scene=staged["expected_scene"])["reward"] == 1.0
+        if not row["answerable"]:
+            broken += 1
+            assert want == {} and len(calls) <= staged["budget"]
+            assert score(scene([staged["anchor"]], [])) == 0.0  # a scene over a broken chain misses
+            continue
+        assert len(calls) == staged["min_calls"]
+        target, relation, edge = row["target"], staged["scene_relation"], staged["scene_middle_edge"]
+        relations.add(relation)
+        middles.add(edge)
+        edges = view["edges"][target]
+        assert ("inspect", {"id": target}) in calls  # the target's edges name every staged element
+        assert want["front"] == sorted({target, *edges[relation]})
+        assert want["middle"] == [edges[edge]] and edges[edge] not in want["front"]
+        if edges[relation]:
+            assert score({**want, "front": [target]}) == 0.0
+        assert score({**want, "middle": []}) == 0.0
+    assert made > 100 and broken > 10 and relations == set(FRONT_RELATIONS) and len(middles) >= 3
 
 
 def test_restyle_headings_needs_a_budget_that_fits():

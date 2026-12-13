@@ -48,6 +48,18 @@ context_fields: [design, expected, budget, expected_animations]
 
 A group animation names a set and an order instead of elements: the target and every element in its `same_color` or `same_font` edge play one effect in turn, each a stated stagger after the one before, top to bottom by `top` or left to right by `left` (`add_group_animation` in `group_animation.py`). A group holds 2 to 5 elements, and neighbours lie at least 4 px apart on the stated key, so the order has one reading. The model has to inspect every member to read its position. So the budget is the reference solution's calls plus one: `reference_calls` adds an inspect of the target and of each member not read yet. Over a broken chain the budget counts a group of random size, so it does not reveal the break. `make_animate_split.py` also writes `test_animate_group` and `train_animate_group`, every row with a group, from an rng of their own, so the other two splits do not change.
 
+## Parallax scenes
+
+A row can instead stage a 2.5D parallax shot after the edit (`add_scene` in `scene_rows.py`): the target and every element in its `same_color` or `same_font` edge go on the front layer, the element in one of the target's single edges (`container`, `above`, `below`, `left`, `right`) on the middle layer, and every other element stays on the back layer, while one camera move (`dolly_left`, `dolly_right`, `crane_up`, `crane_down` or `push_in`) travels a stated distance over a stated time. The instruction names the edges, not the elements, so the model has to inspect the target: `reference_calls` adds that inspect when the edit does not read the target, and the budget is the reference solution's calls plus one. Over a broken chain the budget counts that inspect too, so it does not reveal the break, and the right reply has no edits and an empty scene.
+
+The reply then adds `"scene": {"front": [IDs], "middle": [IDs], "camera": {"move", "px", "duration"}}` (`halo/environments/tasks/design/scene.py`). A key besides these, an unknown element, an element on both layers, an unknown move, a travel outside (0, 500] px or a duration outside (0, 20] s makes the scene invalid. The row's `expected_scene` column holds the expected scene as JSON text (`{}` over a broken chain), or null on a row with no scene clause, whose `scene` key is then ignored. With it, a reply scores 1 only when its edits are right and its scene has the same layers and move, the travel within 1 px and the duration within 0.05 s. `rollout_metrics` adds `outcome/edits_correct`, `outcome/scene_valid` and `outcome/scene_correct` on these rows.
+
+```yaml
+context_fields: [design, expected, budget, expected_scene]
+```
+
+`competition/make_scene_split.py` writes `test_scene` and `train_scene`, every row with a scene, from a seed of its own.
+
 ## Evaluation
 
 ```bash
@@ -55,4 +67,4 @@ python scripts/environments/inference/eval_env.py --env_type design_remix --data
     --context_fields design expected budget --base_url <server>/v1 --model <model> --num_samples 4
 ```
 
-`scripts/environments/inference/design_remix_report.py` re-grades an eval's trajectory file against its rows and breaks success down by edit, chain length, design source and animation effect, with a bootstrap interval and the failure causes (`animation_invalid` and `animation_wrong` when the edits are right and the animation is not). `scripts/environments/inference/scripted_design_server.py` serves the reference policy (`oracle`, scores 1.0) and an always-no-edit policy (`no_edit`) behind an OpenAI-compatible endpoint, to check the pipeline end to end without a model.
+`scripts/environments/inference/design_remix_report.py` re-grades an eval's trajectory file against its rows and breaks success down by edit, chain length, design source and animation effect, with a bootstrap interval and the failure causes (`animation_invalid` and `animation_wrong` when the edits are right and the animation is not, `scene_invalid` and `scene_wrong` likewise for a scene). `scripts/environments/inference/scripted_design_server.py` serves the reference policy (`oracle`, scores 1.0) and an always-no-edit policy (`no_edit`) behind an OpenAI-compatible endpoint, to check the pipeline end to end without a model.

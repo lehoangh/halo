@@ -348,6 +348,27 @@ def build_split(rng, designs, per_design, hops_choices, name, ops=OPS):
     return rows
 
 
+def build_clause_split(rng, designs, per_design: int, hops_choices, name: str, ops, add_clause) -> list[dict]:
+    """Rows that all carry the clause ``add_clause(rng, row)`` adds after the edit (None when a row cannot take it).
+    Each slot fixes whether its chain breaks and its steps before any retry, then tries ops until a row takes the
+    clause, so a design the clause rarely fits gives fewer rows."""
+    rows = []
+    for design in designs:
+        for _ in range(per_design):
+            breaks, hops = rng.random() < BREAK_RATE, rng.choice(hops_choices)
+            first = ops[len(rows) % len(ops)]
+            for op in [first] * 10 + [op for op in rng.sample(ops, len(ops)) for _ in range(3)]:
+                row = build_row(rng, design, op, hops, breaks, f"{name}-pending")
+                row = add_clause(rng, row) if row else None
+                if row:
+                    rows.append(row)
+                    break
+    rng.shuffle(rows)
+    for i, row in enumerate(rows):
+        row["id"] = f"{name}-{i:05d}"
+    return rows
+
+
 # -- checks ----------------------------------------------------------------------------------------------------------
 
 

@@ -26,8 +26,12 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts" /
 
 from prepare_design_remix import read_designs  # noqa: E402
 
-from halo.environments.tasks.design.group_animation import build_group_split, group_stats  # noqa: E402
-from halo.environments.tasks.design.remix_rows import build_animated_split, split_stats  # noqa: E402
+from halo.environments.tasks.design.group_animation import GROUP_OPS, add_group_animation, group_stats  # noqa: E402
+from halo.environments.tasks.design.remix_rows import (  # noqa: E402
+    build_animated_split,
+    build_clause_split,
+    split_stats,
+)
 
 PLAN = {"test_animate": ("test", 4, 1.0), "train_animate": ("train", 6, 0.5)}
 GROUP_PLAN = {"test_animate_group": ("test", 4), "train_animate_group": ("train", 3)}
@@ -54,7 +58,9 @@ def main():
         stats[name] = split_stats(rows)
     group_rng = random.Random(f"animate-group-{args.seed}")
     for name, (source, per_design) in GROUP_PLAN.items():
-        rows = build_group_split(group_rng, designs[source], per_design, (1, 2, 3), name)
+        rows = build_clause_split(
+            group_rng, designs[source], per_design, (1, 2, 3), name, GROUP_OPS, add_group_animation
+        )
         with open(out / f"{name}.jsonl", "w") as f:
             for row in rows:
                 f.write(json.dumps(row) + "\n")
