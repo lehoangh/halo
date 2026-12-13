@@ -17,6 +17,8 @@ update this file in the same commit as the manifest, and state no number here th
 
 Ministral 3 8B Instruct learns to make one edit to a graphic design it cannot see. The design is a graph of its texts, images and shapes and their spatial and style relations, and the model reads it only through two tools, `find` and `inspect`, within a call budget, then replies with the edit as JSON. The new `design_remix` environment (`halo/environments/tasks/design/`) grades a reply by applying it to the design: 1 for exactly the expected design within the budget, 0 otherwise. Its scripts in `scripts/environments/preparation/` build the rows from LICA and GenPoster-100K designs and 5,924 reference conversations, the fewest tool calls that solve each row. LoRA SFT with Halo on those conversations, merged into the base weights, is the model.
 
+Follow-ups that leave the submitted model as it is extend the same environment (writeup, "Four follow-ups"). The latest is a 2.5D parallax scene: after the edit, the model names the front and middle layers by reading the graph and adds a camera move (`scene.py`, `scene_rows.py`). SFT from the group-animation model lifts success on 285 held-out scene rows from 0.554 to 0.953 over 3 seeds.
+
 ## Result
 
 Task success on the test split (329 rows on held-out designs, 1- to 3-step chains) rises from **0.234** for the base model to **0.969**. Success is the mean reward per row, then over rows: the fraction of rows solved. 4 samples per row at temperature 0.7, at most 2,048 tokens per turn, eval seeds 0, 1 and 2, mean over the seeds; one H100, vLLM 0.32.0, the same server flags for both models. Training seed 42.
