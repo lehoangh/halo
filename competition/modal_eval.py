@@ -3,7 +3,8 @@ Modal GPU serves both, and eval_env.py runs on CPU in Halo's image against it th
 
     MODAL_IMAGE_BUILDER_VERSION=2025.06 modal run competition/modal_eval.py \
         --adapter checkpoints/sft-ministral3-8b-design-remix-lora --seeds 0,1,2 [--split test] [--num-examples 20] \
-        [--num-samples 4] [--max-workers 32] [--temperature 1.0] [--skip-base]
+        [--num-samples 4] [--max-workers 32] [--temperature 1.0] [--skip-base] \
+        [--context-fields "design expected budget expected_animations"]  # the last one for animated splits
 
 Relative paths resolve on the halo-runs volume; results land in evals/<name>/ there, one report per model and seed.
 """
@@ -68,7 +69,7 @@ def score(
         "python", "scripts/environments/inference/eval_env.py",
         "--env_type", "design_remix",
         "--dataset", f"{VOLUME_ROOT}/data/design_remix/v1.1/{split}.jsonl",
-        "--context_fields", "design", "expected", "budget",
+        "--context_fields", *options["context_fields"].split(),
         "--group_by", "op",
         "--base_url", base_url, "--api_key", api_key, "--model", model,
         "--num_examples", str(num_examples), "--num_samples", str(options["num_samples"]), "--seed", str(seed),
@@ -144,12 +145,18 @@ def main(
     max_workers: int = 32,
     temperature: float = 0.0,
     skip_base: bool = False,
+    context_fields: str = "design expected budget",
 ):
     run_name = name or f"{Path(adapter).name or 'base'}-{split}"
     # num_examples 0 scores every row of the split; temperature 0 keeps the eval runner's default (0.7).
     if skip_base and not adapter:
         raise SystemExit("--skip-base needs --adapter: nothing would be scored")
-    options = {"num_samples": num_samples, "max_workers": max_workers, "temperature": temperature}
+    options = {
+        "num_samples": num_samples,
+        "max_workers": max_workers,
+        "temperature": temperature,
+        "context_fields": context_fields,
+    }
     seed_list = [int(s) for s in seeds.split(",")]
     for report in serve_and_score.remote(adapter, seed_list, split, num_examples, run_name, skip_base, options):
         print(report, flush=True)  # noqa: T201
