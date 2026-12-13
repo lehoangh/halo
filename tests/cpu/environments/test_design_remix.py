@@ -9,6 +9,7 @@ import pytest
 
 from halo.environments.tasks.design.animation import EASES, parse_spec, specs_match, value_at
 from halo.environments.tasks.design.design_graph import (
+    MULTI,
     build_edges,
     build_genposter_design,
     build_lica_design,
@@ -21,7 +22,7 @@ from halo.environments.tasks.design.reference_solutions import reference_calls, 
 from halo.environments.tasks.design.remix_rows import AURA_OPS, EFFECTS, HEADING_PX, OPS, add_animation, build_row
 from halo.environments.tasks.design.remix_task import MAX_TURNS, element_view, grade
 from halo.environments.tasks.design.scene import SCENE_FORMAT, parse_scene, scenes_match
-from halo.environments.tasks.design.scene_rows import FRONT_RELATIONS, add_scene
+from halo.environments.tasks.design.scene_rows import add_scene
 
 
 def node(left, top, width, height, kind="text", text="x", color="#000000", family="Inter", size=20):
@@ -394,7 +395,7 @@ def test_scene_rows_and_oracle():
         if edges[relation]:
             assert score({**want, "front": [target]}) == 0.0
         assert score({**want, "middle": []}) == 0.0
-    assert made > 100 and broken > 10 and relations == set(FRONT_RELATIONS) and len(middles) >= 3
+    assert made > 100 and broken > 10 and relations == set(MULTI) and len(middles) >= 3
 
 
 def test_restyle_headings_needs_a_budget_that_fits():

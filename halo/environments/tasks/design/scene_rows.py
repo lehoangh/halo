@@ -6,13 +6,13 @@ one camera move crosses them. The instruction names the edges, not the elements,
 import json
 import random
 
+from halo.environments.tasks.design.design_graph import DIRECTIONS, MULTI
 from halo.environments.tasks.design.reference_solutions import reference_calls
 from halo.environments.tasks.design.remix_rows import NEEDS_TARGET, policy_score
 from halo.environments.tasks.design.remix_task import MAX_TURNS, expected_edits
 from halo.environments.tasks.design.scene import CAMERA_MOVES, SCENE_FORMAT
 
-FRONT_RELATIONS = ("same_color", "same_font")
-MIDDLE_EDGES = ("container", "above", "below", "left", "right")
+MIDDLE_EDGES = ("container", *DIRECTIONS)
 CAMERA_PX = (20, 30, 40, 60, 80)
 CAMERA_SECONDS = (3, 4, 5, 6)
 
@@ -20,7 +20,7 @@ CAMERA_SECONDS = (3, 4, 5, 6)
 def _layers(rng: random.Random, edges: dict, target: str) -> tuple | None:
     """(relation, edge, front, middle) for the target: a list edge that holds an element when one does, and the first
     single edge, in random order, whose element is not on the front layer; None when no single edge fits."""
-    relations = list(FRONT_RELATIONS)
+    relations = list(MULTI)
     rng.shuffle(relations)
     relation = next((rel for rel in relations if edges[target][rel]), relations[0])
     front = sorted({target, *edges[target][relation]})
@@ -37,7 +37,7 @@ def add_scene(rng: random.Random, row: dict) -> dict | None:
     over a broken chain it counts the target's inspect, so it does not reveal the break, and the expected scene is
     empty."""
     design, target = json.loads(row["design"]), row["target"]
-    relation, edge, scene = rng.choice(FRONT_RELATIONS), rng.choice(MIDDLE_EDGES), {}
+    relation, edge, scene = rng.choice(MULTI), rng.choice(MIDDLE_EDGES), {}
     camera = {"move": rng.choice(CAMERA_MOVES), "px": rng.choice(CAMERA_PX), "duration": rng.choice(CAMERA_SECONDS)}
     if target is not None:
         layers = _layers(rng, design["edges"], target)
@@ -72,7 +72,7 @@ def scene_stats(rows: list[dict]) -> dict:
 
     sizes = [len(json.loads(r["expected_scene"])["front"]) for r in rows if r["answerable"]]
     return {
-        "by_relation": {rel: sum(r["scene_relation"] == rel for r in rows) for rel in FRONT_RELATIONS},
+        "by_relation": {rel: sum(r["scene_relation"] == rel for r in rows) for rel in MULTI},
         "by_middle_edge": {edge: sum(r["scene_middle_edge"] == edge for r in rows) for edge in MIDDLE_EDGES},
         "by_front_size": {n: sizes.count(n) for n in sorted(set(sizes))},
         "front_target_only": policy_score(rows, lambda r: reply(r, lambda r: {"front": [r["target"]]})),
