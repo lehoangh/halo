@@ -1,0 +1,80 @@
+# Environmental GRPO — Ministral 3 8B LoRA on group entrance animations, from the animation SFT model with its adapter
+# merged, on the train_animate_group rows it only sometimes solves: 141 of 1,888 rows whose 8 samples at temperature
+# 1.0 earned different rewards (filter_mixed.py --anchors 0.5), plus 70 always-right anchors, 211 rows. On all rows
+# about 9 groups in 10 tie and drop out. Otherwise as ministral3-8b-design-remix-lora-mixed.yaml; the SFT arm from
+# the same start is examples/sft/ministral3/ministral3-8b-animate-group-lora.yaml. One trainer GPU and one vLLM GPU:
+# Ministral 3 takes a full-weight push and refuses adapter sync (agent-docs/models/ministral3.md).
+# Server: vllm serve <model_name_or_path> --config-format hf --load-format hf --tokenizer-mode hf --max-model-len 16384
+#   --weight-transfer-config '{"backend": "nccl"}' --return-tokens-as-token-ids --logprobs-mode processed_logprobs
+#   --enable-prefix-caching --enable-auto-tool-choice --tool-call-parser mistral
+# Launch: CUDA_VISIBLE_DEVICES=0 torchrun --nproc_per_node=1 scripts/training/grpo/environmental.py <this config>
+#   (on Modal: competition/modal_grpo.py)
+
+# --- Model ---
+model_name_or_path: checkpoints/sft-ministral3-8b-animate-merged  # the merged animation SFT model the server serves
+use_liger_kernel: false               # Liger has no applier for this class; on, the run only warns
+
+# --- LoRA ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+lora_dropout: 0.0
+# The language model's projections only; a name list also matches Pixtral's attention and feed-forward.
+lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'
+
+# --- Environment ---
+environment_type: design_remix
+context_fields: [design, expected, budget, expected_animations]
+max_turns: 12                         # a group row's budget is at most 11 calls, then the answer
+rewards:
+  - source: environment
+
+# --- Rollout server ---
+rollout_server_url: "http://localhost:8000"
+rollout_adapter_sync: false
+rollout_connection_timeout: 1200.0    # the server may still be loading when the trainer starts
+request_timeout: 300.0
+rollout_actor_budget: 64
+max_concurrent_rollouts: 64
+rollout_temperature: 1.0
+rollout_top_p: 1.0
+rollout_max_tokens: 1024              # per turn; a turn is one tool call or the JSON answer
+enable_prefetch: false
+
+# --- Dataset ---
+dataset:
+- data/design_remix/v1.1/train_animate_group_mixed.jsonl
+
+# --- GRPO ---
+num_generations: 8
+beta: 0.0
+loss_type: dapo
+scale_rewards: batch
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 64       # 64 episodes per step: 8 rows x 8 samples
+use_chunked_grpo_logprobs: true
+# No packed_microbatch_tokens: it is refused for mistral3, whose attention reads a token's row index.
+max_train_row_tokens: 8192
+loss_forward_importance_weights: true
+
+# --- Training ---
+max_steps: 40                         # 1.5 passes over the 211 rows at 8 rows a step
+learning_rate: 1.0e-05
+lr_scheduler_type: cosine
+warmup_steps: 5
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+
+# --- Output ---
+output_dir: checkpoints/grpo-ministral3-8b-animate-group-lora-mixed
+eval_strategy: "no"
+save_steps: 10
+save_total_limit: 4
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+log_phase_times: true                 # where each step's time goes: phase_time/<phase>_s
+report_to: none

@@ -1,0 +1,63 @@
+# SFT — Ministral 3 8B LoRA on group entrance animations, from the animation SFT model with its adapter merged: the
+# reference conversations of train_animate_group (the target and every element in one of its list edges animate in
+# turn, ordered by position, so every member is inspected), plus as many train_animate conversations drawn at random,
+# so the model keeps the single-target and plain rows (agent-docs/training-methods/async-grpo/environments/tasks/
+# design-remix.md). The SFT arm beside examples/grpo/environmental/ministral3/ministral3-8b-animate-group-lora.yaml's GRPO, from the same start.
+# Data: competition/make_animate_split.py, then prepare_design_remix_sft.py on train_animate_group.jsonl joined with
+# 1,888 train_animate rows (random.Random(0).sample): 3,776 conversations.
+# Launch: PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True python scripts/training/sft.py <this config>
+
+# --- Model ---
+model_name_or_path: checkpoints/sft-ministral3-8b-animate-merged  # the animation SFT model, adapter merged
+use_liger_kernel: false               # Liger has no applier for this class; on, the run only warns
+
+# --- Dataset ---
+dataset:
+- data/design_remix/v1.1/sft_train_animate_group_mix.jsonl
+tools_field: tools
+test_size: 0.02
+
+# --- LoRA ---
+use_peft: true
+lora_r: 64
+lora_alpha: 128
+# The language model's projections only; a name list also matches Pixtral's attention and feed-forward.
+lora_target_modules: '.*language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'
+
+# --- Training ---
+per_device_train_batch_size: 4
+per_device_eval_batch_size: 4
+num_train_epochs: 2.0
+gradient_accumulation_steps: 8        # 4 x 8 on one GPU = a 32-conversation effective batch
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 10
+
+# --- Sequence Length & Packing ---
+# The longest conversation is about 11k characters; a row over max_length is dropped, not cut.
+max_length: 6144
+# Off until a flash isolation row shows packed documents stay apart on ministral3 (issue #225).
+packing: false
+
+# --- Output ---
+output_dir: checkpoints/sft-ministral3-8b-animate-group-lora
+eval_strategy: steps
+eval_steps: 50
+save_steps: 100
+save_total_limit: 2
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+log_decoded_samples: true
+
+# --- Data ---
+dataloader_num_workers: 4
+
+# --- Tokens & chat template ---
+# [/INST] immediately precedes the assistant content, so it is the completions marker; the span ends at </s>.
+# The rows carry their own system prompt, so the hub template's default one never applies.
+assistant_message_template: "[/INST]"

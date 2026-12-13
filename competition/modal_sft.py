@@ -4,7 +4,7 @@
     MODAL_IMAGE_BUILDER_VERSION=2025.06 modal run competition/modal_sft.py \
         --config examples/sft/ministral3/ministral3-8b-design-remix-lora.yaml [--gpu H200] [--overrides "--max_steps=10"]
 
-A dataset entry under data/ and output_dir resolve on the halo-runs volume, so the data and the checkpoint outlive the
+A dataset entry under data/, a model under checkpoints/ and output_dir resolve on the halo-runs volume, so the data and the checkpoint outlive the
 container. The Hugging Face token comes from the huggingface-secret Modal secret.
 """
 
@@ -64,6 +64,8 @@ def train(config: str, overrides: list[str]) -> int:
         recipe["output_dir"] = flag.removeprefix("--output_dir=")
         overrides.remove(flag)
     recipe["dataset"] = [_on_volume(d) if d.startswith("data/") else d for d in recipe["dataset"]]
+    if recipe["model_name_or_path"].startswith("checkpoints/"):  # a merged checkpoint of an earlier run
+        recipe["model_name_or_path"] = _on_volume(recipe["model_name_or_path"])
     recipe["output_dir"] = _on_volume(recipe["output_dir"])
     # Beside output_dir, not in it: training refuses an output_dir that is not empty.
     run_config = Path(VOLUME_ROOT) / "run_configs" / f"{Path(recipe['output_dir']).name}.yaml"

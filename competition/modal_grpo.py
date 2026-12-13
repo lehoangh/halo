@@ -12,7 +12,8 @@ patches of Halo's vLLM 0.32.0 image in a separate environment, since the two sta
         --config examples/grpo/environmental/ministral3/ministral3-8b-design-remix-lora.yaml [--overrides "--max_steps=10"]
     MODAL_IMAGE_BUILDER_VERSION=2025.06 modal run competition/modal_grpo.py --action sample \
         --model checkpoints/sft-ministral3-8b-design-remix-merged [--adapter LORA_DIR] --splits test,test_long \
-        --seeds 0,1,2 --num-samples 4 --temperature 0.7 --name NAME [--task exam_qa | chat]
+        --seeds 0,1,2 --num-samples 4 --temperature 0.7 --name NAME [--task exam_qa | chat] \
+        [--context-fields "design expected budget expected_animations"] [--adapter-only]
     MODAL_IMAGE_BUILDER_VERSION=2025.06 modal run competition/modal_grpo.py --action rerun \
         --command "bash competition/eval_design_remix.sh mistralai/Ministral-3-8B-Instruct-2512-BF16 0"
 
@@ -53,13 +54,10 @@ SAMPLE_FLAGS = (
     "--config-format hf --load-format hf --tokenizer-mode hf --max-model-len 16384 --gpu-memory-utilization 0.9 "
     "--enable-prefix-caching --enable-auto-tool-choice --tool-call-parser mistral --api-server-count 8"
 )
-# Per task the eval runner scores: the dataset folder on the volume and the task's own flags.
+# Per task the eval runner scores: the dataset folder on the volume, its default context fields and its group_by.
 EVAL_TASKS = {
-    "design_remix": (
-        "data/design_remix/v1.1",
-        ["--context_fields", "design", "expected", "budget", "--group_by", "op"],
-    ),
-    "exam_qa": ("data/general", ["--context_fields", "choices", "--group_by", "category"]),
+    "design_remix": ("data/design_remix/v1.1", "design expected budget", "op"),
+    "exam_qa": ("data/general", "choices", "category"),
 }
 SERVED_NAME = "policy"
 LORA_NAME = "lora"
@@ -240,10 +238,11 @@ def train(config: str, overrides: list[str]) -> int:
 
 def _score(served: str, task: str, split: str, seed: int, options: dict, out: Path) -> int:
     stem = f"{served}__{split}__seed{seed}"
-    folder, task_flags = EVAL_TASKS[task]
+    folder, context_fields, group_by = EVAL_TASKS[task]
     command = [
         "python", "scripts/environments/inference/eval_env.py",
-        "--env_type", task, "--dataset", f"{VOLUME_ROOT}/{folder}/{split}.jsonl", *task_flags,
+        "--env_type", task, "--dataset", f"{VOLUME_ROOT}/{folder}/{split}.jsonl",
+        "--context_fields", *(options["context_fields"] or context_fields).split(), "--group_by", group_by,
         "--base_url", f"http://localhost:{VLLM_PORT}/v1", "--api_key", "local", "--model", served,
         "--num_examples", "0", "--num_samples", str(options["num_samples"]), "--seed", str(seed),
         "--temperature", str(options["temperature"]), "--max_workers", str(options["max_workers"]),
@@ -287,15 +286,15 @@ def _chat(served: str, split: str, seed: int, options: dict, out: Path) -> int:
 @app.function(gpu="H100", cpu=16, memory=65536, timeout=4 * 3600, volumes={VOLUME_ROOT: volume},
               secrets=[modal.Secret.from_name("huggingface-secret")])  # fmt: skip
 def sample(model: str, adapter: str, task: str, splits: list[str], seeds: list[int], options: dict, name: str) -> int:
-    """Scores the model, and the adapter on top of it when one is given, on every split and seed of the task in turn;
-    returns how many eval runs failed."""
+    """Scores the model, and the adapter on top of it when one is given (only the adapter with options' adapter_only),
+    on every split and seed of the task in turn; returns how many eval runs failed."""
     os.chdir("/workspace")
     serve = [*VLLM_CLI, "serve", _on_volume(model), "--port", str(VLLM_PORT), "--served-model-name", SERVED_NAME,
              *shlex.split(SAMPLE_FLAGS)]  # fmt: skip
     served = [SERVED_NAME]
     if adapter:
         serve += ["--enable-lora", "--max-lora-rank", "64", "--lora-modules", f"{LORA_NAME}={_on_volume(adapter)}"]
-        served.append(LORA_NAME)
+        served = [LORA_NAME] if options["adapter_only"] else [*served, LORA_NAME]
     print("+", shlex.join(serve), flush=True)  # noqa: T201
     server = subprocess.Popen(serve, env=_vllm_env("0"), cwd="/tmp")
     out = Path(VOLUME_ROOT) / "evals" / name
@@ -345,6 +344,8 @@ def main(
     name: str = "",
     task: str = "design_remix",
     command: str = "",
+    context_fields: str = "",
+    adapter_only: bool = False,
 ):
     if action == "check":
         raise SystemExit(check.remote(config))
@@ -355,7 +356,8 @@ def main(
     if action == "sample":
         if task not in (*EVAL_TASKS, "chat"):
             raise SystemExit(f"unknown --task {task}: {', '.join(EVAL_TASKS)} or chat")
-        options = {"num_samples": num_samples, "temperature": temperature, "max_workers": max_workers}
+        options = {"num_samples": num_samples, "temperature": temperature, "max_workers": max_workers,
+                   "context_fields": context_fields, "adapter_only": adapter_only}  # fmt: skip
         split_list, seed_list = splits.split(","), [int(s) for s in seeds.split(",")]
         run_name = name or f"{Path(adapter or model).name}-{'-'.join(split_list)}"
         raise SystemExit(sample.remote(model, adapter, task, split_list, seed_list, options, run_name))
