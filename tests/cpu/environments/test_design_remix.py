@@ -20,6 +20,7 @@ from halo.environments.tasks.design.group_animation import GROUP_OPS, ORDERS, ad
 from halo.environments.tasks.design.reference_solutions import reference_calls, reference_reply
 from halo.environments.tasks.design.remix_rows import AURA_OPS, EFFECTS, HEADING_PX, add_animation, build_row
 from halo.environments.tasks.design.remix_task import MAX_TURNS, element_view, grade
+from halo.environments.tasks.design.scene import parse_scene, scenes_match
 
 
 def node(left, top, width, height, kind="text", text="x", color="#000000", family="Inter", size=20):
@@ -149,6 +150,71 @@ def test_grade_with_animations():
     # A broken chain wants no edit and no animation.
     assert grade(json.dumps({"edits": [], "animations": []}), 1, DESIGN, "{}", 4, "[]")["reward"] == 1.0
     assert grade(json.dumps({"edits": [], "animations": [tween()]}), 1, DESIGN, "{}", 4, "[]")["reward"] == 0.0
+
+
+CAMERA = {"move": "dolly_left", "px": 40, "duration": 4}
+
+
+def scene(front, middle, **camera):
+    return {"front": front, "middle": middle, "camera": {**CAMERA, **camera}}
+
+
+def test_scene_spec_is_refused_when_malformed():
+    ids = set(NODES)
+    parsed = parse_scene(scene(["title"], [], px="40px"), ids)
+    assert parsed["camera"]["px"] == 40.0 and parsed["front"] == frozenset({"title"}) and parsed["middle"] == set()
+    assert parse_scene(scene(["title"], [], px=40.0, duration="4s"), ids)["camera"]["duration"] == 4.0
+    assert parse_scene(None, ids) == {} and parse_scene({}, ids) == {}
+    for bad in (
+        scene(["title"], ["title"]),  # one element on two layers
+        {**scene(["title"], []), "back": ["card"]},
+        scene(["title"], [], move="zoom"),
+        scene(["title"], [], px=0),
+        scene(["title"], [], px=True),
+        scene(["title"], [], duration=30),
+        scene(["nope"], []),
+        scene("title", []),
+        {"front": ["title"], "middle": []},  # no camera
+        ["title"],
+    ):
+        with pytest.raises(ValueError):
+            parse_scene(bad, ids)
+
+
+def test_scenes_match():
+    ids = set(NODES)
+    want = parse_scene(scene(["title", "button"], ["card"]), ids)
+    assert scenes_match(parse_scene(scene(["button", "title"], ["card"], px=40.6), ids), want)
+    assert not scenes_match(parse_scene(scene(["button", "title"], ["card"], px=42), ids), want)
+    assert not scenes_match(parse_scene(scene(["button", "title"], []), ids), want)  # the middle element left out
+    assert not scenes_match(parse_scene(scene(["button", "title"], ["card"], move="dolly_right"), ids), want)
+    assert not scenes_match(parse_scene(scene(["button", "title"], ["card"], duration=4.1), ids), want)
+    assert scenes_match({}, {}) and not scenes_match({}, want) and not scenes_match(want, {})
+
+
+def test_grade_with_scene():
+    expected = json.dumps({"button": {"color": "#ff0000"}})
+    edits = [{"id": "button", "set": {"color": "#ff0000"}}]
+    want = json.dumps(scene(["title", "button"], ["card"]))
+
+    def graded(reply, calls=3, expected=expected, want=want):
+        return grade(json.dumps(reply), calls, DESIGN, expected, 4, expected_scene=want)
+
+    g = graded({"edits": edits, "scene": scene(["button", "title"], ["card"], px="40px")})
+    assert g["reward"] == 1.0 and g["staged"] and g["scene_correct"]
+    g = graded({"edits": edits, "scene": scene(["title"], ["card"])})
+    assert g["reward"] == 0.0 and g["edits_correct"] and g["scene_valid"] and not g["scene_correct"]
+    g = graded({"edits": edits})
+    assert g["reward"] == 0.0 and g["scene_valid"] and not g["scene_correct"]
+    g = graded({"edits": edits, "scene": scene(["title"], ["title"])})
+    assert g["reward"] == 0.0 and not g["scene_valid"]
+    # A row that asks for no scene ignores the key, so the other rows grade as they always have.
+    g = grade(json.dumps({"edits": edits, "scene": "junk"}), 3, DESIGN, expected, 4)
+    assert g["reward"] == 1.0 and not g["staged"]
+    # A broken chain wants no edit and no scene.
+    assert graded({"edits": []}, 1, "{}", "{}")["reward"] == 1.0
+    assert graded({"edits": [], "scene": {}}, 1, "{}", "{}")["reward"] == 1.0
+    assert graded({"edits": [], "scene": scene(["title"], [])}, 1, "{}", "{}")["reward"] == 0.0
 
 
 def test_animated_rows_and_oracle():

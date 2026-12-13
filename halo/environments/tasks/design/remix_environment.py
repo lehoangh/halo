@@ -1,7 +1,8 @@
 """``design_remix``: a per-episode design graph read through ``find`` and ``inspect`` within a call budget.
 
 The graph travels in episode context (``context_fields: design expected budget``), never in the prompt. Rows that also
-ask for an entrance animation add ``expected_animations`` to the context fields.
+ask for an entrance animation add ``expected_animations`` to the context fields, and rows that stage a parallax scene
+add ``expected_scene``.
 """
 
 from halo.environments.episodes.episode_keys import CONTEXT_KEY
@@ -81,6 +82,7 @@ class DesignRemixEnvironment(NativeToolUseEnvironment):
             expected,
             budget,
             (context or {}).get("expected_animations"),  # None on a row that asks for no animation
+            (context or {}).get("expected_scene"),  # None on a row that asks for no scene
         )
 
     def _grade_episode(self, trajectory, context=None):
@@ -93,6 +95,9 @@ class DesignRemixEnvironment(NativeToolUseEnvironment):
             metrics[f"outcome/{key}"] = float(g[key])
         if g["animated"]:
             for key in ("edits_correct", "animation_valid", "animation_correct"):
+                metrics[f"outcome/{key}"] = float(g[key])
+        if g["staged"]:
+            for key in ("edits_correct", "scene_valid", "scene_correct"):
                 metrics[f"outcome/{key}"] = float(g[key])
         metrics["episode/tool_calls"] = float(trajectory.info.get("tool_calls_made", 0))
         return metrics

@@ -1,13 +1,14 @@
 """The design-remix task: the two tools' views of a design graph, their replies, the system prompt, and the grader.
 
-A reply is JSON, {"edits": [{"id": ..., "set": {attribute: value}}]}, plus "animations" on a row that asks for one.
-It scores 1 when it gives exactly the expected design (and animation), and 0 over the instruction's call budget.
+A reply is JSON, {"edits": [{"id": ..., "set": {attribute: value}}]}, plus "animations" or "scene" on a row that asks
+for one. It scores 1 when it gives exactly the expected design (and animation or scene), and 0 over the call budget.
 """
 
 import json
 
 from halo.environments.tasks.design.animation import parse_spec, specs_match
 from halo.environments.tasks.design.design_graph import EDITABLE, NUMERIC, hex_color
+from halo.environments.tasks.design.scene import parse_scene, scenes_match
 
 SYSTEM_PROMPT = (
     "You edit a graphic design you cannot see. The design is a set of elements (texts, images and shapes) on a "
@@ -163,12 +164,22 @@ def expected_edits(expected) -> list[dict]:
     return [{"id": nid, "set": changes} for nid, changes in sorted(as_json(expected).items())]
 
 
-def grade(response, calls: int, design: dict, expected, budget: int | None = None, expected_animations=None) -> dict:
+def grade(
+    response,
+    calls: int,
+    design: dict,
+    expected,
+    budget: int | None = None,
+    expected_animations=None,
+    expected_scene=None,
+) -> dict:
     """Reward and diagnostics for one episode.
 
     ``expected_animations`` is None for a row that asks for no animation: the reply's ``animations`` key is then
     ignored, so those rows grade as they always have. Otherwise it is the expected spec (``[]`` over a broken chain),
-    and the reply's ``animations`` (missing means ``[]``) has to play the same (``animation.specs_match``)."""
+    and the reply's ``animations`` (missing means ``[]``) has to play the same (``animation.specs_match``).
+    ``expected_scene`` works the same way for the reply's ``scene`` (``{}`` over a broken chain, missing means
+    ``{}``), compared by ``scene.scenes_match``."""
     expected = as_json(expected)
     claim = parse_claim(response)
     edits = claim.get("edits") if claim is not None else None
@@ -194,7 +205,17 @@ def grade(response, calls: int, design: dict, expected, budget: int | None = Non
             got = None
         animation_valid = got is not None
         animation_correct = animation_valid and specs_match(got, want)
-    correct = edits_correct and animation_correct
+    staged = expected_scene is not None
+    scene_valid = scene_correct = True
+    if staged:
+        want_scene = parse_scene(as_json(expected_scene), design["nodes"].keys())
+        try:
+            got_scene = parse_scene(claim.get("scene"), design["nodes"].keys()) if claim is not None else None
+        except (ValueError, TypeError):
+            got_scene = None
+        scene_valid = got_scene is not None
+        scene_correct = scene_valid and scenes_match(got_scene, want_scene)
+    correct = edits_correct and animation_correct and scene_correct
     touched = {str(e.get("id")) for e in edits if isinstance(e, dict)} if isinstance(edits, list) else set()
     return {
         "reward": float(correct and not over_budget),
@@ -208,4 +229,7 @@ def grade(response, calls: int, design: dict, expected, budget: int | None = Non
         "edits_correct": edits_correct,
         "animation_valid": animation_valid,
         "animation_correct": animation_correct,
+        "staged": staged,
+        "scene_valid": scene_valid,
+        "scene_correct": scene_correct,
     }

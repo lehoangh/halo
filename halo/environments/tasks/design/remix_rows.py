@@ -363,6 +363,7 @@ def policy_score(rows, policy) -> float:
             row["expected"],
             row["budget"],
             row.get("expected_animations"),
+            row.get("expected_scene"),
         )["reward"]
     return round(total / max(len(rows), 1), 4)
 
