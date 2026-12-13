@@ -56,6 +56,7 @@ Without `--tool-call-parser mistral` no tool call is read and both models score 
 
 - [LICA public sample](https://huggingface.co/datasets/lica-world/lica-dataset), CC BY 4.0: the layouts.
 - [GenPoster-100K](https://huggingface.co/datasets/creative-graphic-design/GenPoster100K), CC BY-NC 4.0: the posters' text layers.
+- [GSAP](https://gsap.com) 3.15.1, GreenSock's standard no-charge licence: the ease definitions the animation follow-up's grader copies.
 
 ## Limits
 
