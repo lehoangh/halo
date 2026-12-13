@@ -1,0 +1,53 @@
+# SFT — Inkling-2-Mini LoRA on design-remix reference conversations, on one H200 (EP1, bf16 experts frozen).
+# Same rows and masking as examples/sft/ministral3/ministral3-8b-design-remix-lora.yaml; model block, LoRA and
+# sequence settings follow examples/sft/inkling2/inkling2-mini-1gpu-lora.yaml (agent-docs/models/inkling2.md#inkling-2-mini).
+# Data: competition/make_hard_split.py --slack 0, then prepare_design_remix_sft.py on train_hard_tight.jsonl (1,802 conversations).
+# Launch: modal run competition/modal_sft.py --config <this file> --gpu H200
+
+# --- Model ---
+model_name_or_path: thinkingmachines/Inkling-2-Mini
+pad_token: "<|endoftext|>"  # the release's tokenizer names no pad token
+moe_balancing: none  # the experts are frozen, so there is no routing to balance
+
+# --- Dataset ---
+dataset:
+- data/design_remix/v1.1/sft_train_hard_tight.jsonl
+tools_field: tools
+test_size: 0.02
+
+# --- LoRA (text tower attention only, as the Mini example) ---
+use_peft: true
+lora_dropout: 0.0
+lora_target_modules: '.*language_model\.layers\.\d+\.self_attn\.(q_proj|k_proj|v_proj|relative_position_bias|o_proj)\.linear'
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 32       # a 32-conversation effective batch
+gradient_checkpointing_kwargs:
+  use_reentrant: true
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 10
+num_train_epochs: 2.0
+
+# --- Sequence Length & Packing ---
+max_length: 6144                      # 6,382-token packed rows peaked at 77 GiB on the 96 GB budget
+packing: false
+
+# --- Output ---
+output_dir: checkpoints/sft-inkling2-mini-hard-tight-lora
+eval_strategy: steps
+eval_steps: 50
+save_steps: 100
+save_total_limit: 2
+save_only_model: true
+
+# --- Logging ---
+logging_steps: 1
+logging_first_step: true
+log_decoded_samples: true
+dataloader_num_workers: 4
+
+# --- Chat template ---
+assistant_message_template: "<|message_model|>"  # the release's template opens each assistant turn with it
